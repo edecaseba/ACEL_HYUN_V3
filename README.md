@@ -2,7 +2,7 @@
 
 Controlador electrónico de acelerador para excavadora Hyundai R250 LC7 con puente H IBT-2 (BTS7960), control PID en lazo cerrado y cumplimiento de normativas de seguridad industrial ISO 13849, ISO 7637-2 e ISO 13766.
 
-**Versión actual: v2.0.25 (2026-08-17)**
+**Versión actual: v2.0.26 (2026-08-27)** — bring-up en hardware real sin cerrar, ver `PENDIENTES.md`
 
 ---
 
@@ -92,7 +92,14 @@ ACEL_HYUN_V3/
 - ✅ **Boot Security**: Pines de potencia configurados antes de activar enable
 - ✅ **Zero Dynamic RAM**: Sin fragmentación de memoria en runtime
 
-## Novedades v2.0.25 (2026-08-17)
+## Novedades v2.0.26 (2026-08-27)
+
+### Fix crítico: overflow de 16 bits en `pwmWriteMotor()`
+La escala duty→OCR (`val * 799 / 255`) se hacía en `unsigned int` de 16 bits: para `val=180` (~70% duty) desbordaba y el `OCR` real quedaba en ~6% duty — el motor no tenía autoridad para arrancar. Regresión de v2.0.24 (al pasar de `analogWrite()` a `pwmWriteMotor()`). Corregido con aritmética 32 bits (`scaleDutyToTop()`), 3 tests nuevos. Se agregó el comando serie `DBG` (diagnóstico de bring-up, temporal). Ver `CHANGELOG.md` y `PENDIENTES.md`.
+
+**Bring-up en hardware real sin cerrar**: con el fix el PWM llega bien al puente H, pero el actuador exige la corriente de límite del BTS7960 (~43A) para moverse y hace foldear al PSU de 24V, lo que resetea el Nano (alimentado por un LM2596 del mismo PSU). Se sospecha problema mecánico del actuador. Detalle y plan en `PENDIENTES.md`.
+
+### Novedades v2.0.25 (2026-08-17)
 
 ### Fix de seguridad: detección de pérdida de señal
 El actuador **no tiene finales de carrera físicos**. El único límite de posición es el rango calibrado del potenciómetro de feedback más el stall por sobrecorriente contra el tope mecánico real. `checkSignalLoss()` (`src/signal_loss.h`) dispara Safe State si la lectura de pedal o feedback queda fuera del rango calibrado por más de 50ms — antes esto estaba documentado como requisito de seguridad pero no implementado. Ver `CHANGELOG.md` y `CALIBRACION_GUIA.md` sección 10.
@@ -148,11 +155,11 @@ pio test -e native
 pio run -e nanoatmega328 -t upload
 ```
 
-## Métricas v2.0.25
+## Métricas v2.0.26
 
-- **RAM**: 29.4% (602/2048 bytes)
-- **Flash**: 60.9% (18694/30720 bytes)
-- **Tests**: 46/46 PASS (17 PID + 2 dead-time + 11 overcurrent + 8 maquina de estados + 8 perdida de señal)
+- **RAM**: 29.6% (606/2048 bytes)
+- **Flash**: 63.9% (19628/30720 bytes) — incluye el comando `DBG` temporal
+- **Tests**: 49/49 PASS (+3 de `scaleDutyToTop`)
 
 ## Horas de Desarrollo
 

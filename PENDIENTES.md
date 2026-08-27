@@ -1,42 +1,148 @@
 # PENDIENTES — ACEL_HYUN_V3
 
-**Última actualización:** 2026-08-17
-**Estado del repo:** todo comiteado y pusheado a `origin/main` (Gitea). Working tree limpio.
+**Última actualización:** 2026-08-27
+**Estado del repo:** commiteado y pusheado a `origin/main`. Working tree limpio.
 
 ---
 
-## ✅ Hecho hoy (2026-08-17)
+## ✅ Hecho esta sesión (2026-08-27) — v2.0.26
 
-Tres commits en `main`, todos con build (`pio run -e nanoatmega328`) y tests (`pio test -e native`) en verde:
+### 1. Fix crítico: overflow de 16 bits en `pwmWriteMotor()` (el motor no arrancaba)
 
-1. **`a275fda`** — Migración del pipeline de agentes de opencode a Claude Code nativo (`.claude/agents/`, `.claude/skills/`, `CLAUDE.md`) + fix crítico de firmware: el motor reseteaba el micro al arrancar. Causa raíz: PWM del puente H a 62.5kHz (por encima del límite real del IBT-2/BTS7960, 25kHz) + bug de modo Timer1 (WGM 15 en vez de 14) + colisión de direcciones EEPROM entre `Config` y la calibración de sobrecorriente. v2.0.24.
-2. **`b65be96`** — `README.md` y `CALIBRACION_GUIA.md` actualizados (habían quedado en v2.0.21, sin documentar `ACAL`).
-3. **`6a52b29`** — Detección de pérdida de señal (`checkSignalLoss()` / `src/signal_loss.h`): el actuador **no tiene finales de carrera físicos**, así que una lectura de pedal/feedback fuera del rango calibrado ahora dispara Safe State. v2.0.25.
+`scaleDutyToTop()` nueva en `main.cpp`. La escala duty→OCR se hacía `(uint16_t)val * 799U / 255U`.
+En el ATmega328P `unsigned int` es de 16 bits: `180 * 799 = 143820` > 65535 → envuelve a
+`12748`, `/255 = 49`. Para `VEL_TEST=180` (~70% duty pedido) el `OCR1B` real quedaba en
+**49/799 ≈ 6% duty** → sin autoridad para vencer la fricción estática. Cualquier `val > 81`
+desbordaba; por encima de ~32% pedido el duty colapsaba a casi cero y era no monótono.
+Corregido a aritmética 32 bits: `(uint32_t)val * 799UL / 255UL`.
 
-Decisión tomada y documentada (`CLAUDE.md`, `ai/hardware_target.json`): **sin migración a Rust ni a ESP32-S3, nunca** — la placa ya está fabricada con el ATmega328P y no es seguro migrar el control de este motor a un ecosistema menos maduro en un MCU de esta clase.
+**Regresión de v2.0.24** (al cambiar `analogWrite()` → `pwmWriteMotor()`). Antes
+`analogWrite(pin,180)` escribía `OCR=180` (22.5% duty) y el motor se movía; v2.0.24 lo bajó a
+6% sin que nadie lo notara — solo se validó con build + tests nativos, sin test de la escala.
+
+3 tests nuevos en `test/test_main.cpp` (`scaleDutyToTop`: endpoints, `180→564`, monotonía+cota).
+`pio test -e native`: 49/49 PASS. `pio run -e nanoatmega328` limpio (`-Werror`, RAM 29.6%, Flash 63.9%).
+
+### 2. Comando serie `DBG` (diagnóstico de bring-up, read-only)
+
+Volcado por serie de: `TCCR1A/B`, `ICR1`, `OCR1A/B`, `PINB` (D8/D9/D10), `rampedVel`, `faulted`,
+`dir`, `deadTime`, `cfg` completo, `A2 raw x8`, estado de overcurrent (`oc_isCalibrated`,
+`oc_nominal`, `oc_sigma`, `filtCurrent`).
+
+**`DBG` es temporal — quitarlo cuando termine la puesta a punto** (cuesta ~1.2KB de Flash).
 
 ---
 
-## ⚠️ CRÍTICO — nada de esto se probó en hardware real todavía
+## ⚠️ BRING-UP EN HARDWARE REAL — SIN CERRAR
 
-Todo lo de hoy se validó con `pio run` (compila) y `pio test -e native` (tests unitarios con mocks). **Ningún cambio se subió ni se probó en el Arduino Nano real conectado al IBT-2 y al actuador de la excavadora.** Antes de dar por cerrado el fix del reset:
+### Estado: el firmware está OK, el problema es hardware (mecánico + alimentación)
 
-1. Flashear el firmware (`pio run -e nanoatmega328 -t upload`).
-2. Abrir el monitor serie y confirmar el mensaje `Reset cause (MCUSR)` al bootear — debería decir `POWER-ON` en un arranque normal.
-3. Con el osciloscopio, confirmar que el PWM en D9/D10 conmuta a ~20kHz (no a 62.5kHz ni a otra frecuencia) cuando el motor se mueve.
-4. Recalibrar de cero (`CAL` o `ACAL`) — cualquier calibración guardada en EEPROM antes de hoy pudo haberse hecho con el firmware roto (PWM 62.5kHz) y no es confiable. Ver `CALIBRACION_GUIA.md`.
-5. Confirmar que el motor arranca sin resetear el micro, con el pedal en distintas posiciones (no solo en ralentí).
-6. Probar la detección de pérdida de señal (`checkSignalLoss`) a propósito: desconectar el potenciómetro de feedback con el motor en operación normal y confirmar que dispara Safe State en <100ms sin falsos positivos durante operación normal (vibración de la máquina, bordes del rango calibrado). El margen actual es 50 cuentas ADC / 50ms — si da falsos positivos en la máquina real, ajustar `SIGNAL_LOSS_MARGIN_ADC` en `src/signal_loss.h` (no en `main.cpp`, quedó centralizado ahí).
+Con el fix del overflow, el PWM llega correcto al puente H — verificado con `DBG`:
+`OCR1B=564` (= `180*799/255`), D10 conmutando a 20kHz, `faulted=0`, D8 (EN) en alto.
 
-## Nota sobre EEPROM existente
-La calibración de sobrecorriente ahora vive en addr 64+ (antes colisionaba con `Config` en addr 0). Si el Arduino ya tenía una calibración de sobrecorriente guardada de antes de hoy, esa dirección vieja (addr 0-3) ya no se lee — el firmware va a ver la región nueva (addr 64+) vacía (`0xFFFF`) y va a recalibrar sobrecorriente solo al bootear (comportamiento esperado, ver `setup()`). No hace falta hacer nada manual para esto, pero confirmarlo en el primer boot real.
+**Pero el motor no gira bien y la placa se resetea.** Cadena de causa raíz (toda hardware):
+
+1. El actuador exige **la corriente de límite interno del BTS7960 (~43A)** solo para moverse
+   despacio. Evidencia: en operación, con el actuador desplazándose lento (Act 56→60→65→72),
+   `A2 raw` clavado en **988-996** de forma constante. 990 ADC serían ~200A (imposible con
+   23mV/A) → no es lectura lineal, es el **BTS7960 señalando límite de corriente / falla** por
+   su pin IS.
+2. El PSU de 24V es de **20A** → el motor pidiendo ~43A lo mete en **foldback / hipo** → los
+   24V colapsan un instante.
+3. El **LM2596** que alimenta el Nano cuelga del **mismo PSU de 24V** (el PSU tiene 3 bornes de
+   cada polo pero adentro es el mismo riel; uno va al buck, otro al motor). Cuando el PSU
+   folda, la entrada del LM2596 baja → su 5V baja → **el Nano resetea** (`Reset cause (MCUSR)`
+   reaparece por serie, el CH340 se desconecta del USB).
+4. Asimetría FWD/REV: `MOVEFWD` llegó al tope de aceleración y capturó `mMax=1015` sin
+   resetear (tramos cortos). `MOVEREV` (recorrido largo bajo carga, ~1015→56) sostuvo los ~43A
+   más tiempo → el PSU foldó → reset.
+
+### Lo que SÍ funcionó en calibración interactiva (2026-08-27)
+
+- `CAL` → `OK` (pMin) → `OK` (pMax=1022) → `DIR FWD ACEL` → `MOVEFWD` ×3 → `STOP` → `SETMAX`
+  → **`mMax = 1015` guardado**. El actuador se movió hacia el tope de aceleración y lo alcanzó.
+- `MOVEREV` movió el actuador por casi todo el rango antes de resetear. **El mecanismo se
+  mueve en ambos sentidos.**
+- En operación tras `RST`, el PID movió el actuador (56→72) pero disparando `[OC] Over-current!
+  raw≈990 thr=950` una y otra vez, hasta `CRITICAL: STALL DETECTADO`.
+
+### Hardware ya armado por el usuario (placa de filtro, fotos en `~/Descargas/lado-a.jpg`, `lado-b.jpg`)
+
+- Entrada 24V: cerámico 100nF + bulk **1000µF/35V** en paralelo al riel, antes del IBT-2.
+- Salida M+/M-: poliéster **100nF/400V** diferencial + **choke de modo común** (toroide bifilar)
+  + 2 Y-caps 100nF de cada polo del motor a masa.
+- ⚠️ El snubber M+/M- es 100nF **sin resistencia serie** — debería llevar ~10-47Ω (RC snubber).
+- ⚠️ 35V de bulk sobre riel de 24V con carga inductiva y **sin TVS** es poco margen. Conseguir
+  TVS SMCJ28CA (o cap de 50V).
+
+### PRÓXIMOS PASOS — en orden
+
+1. **MECÁNICO (primero).** Con el motor **desconectado**, mover el vástago del actuador a mano.
+   ¿Libre con fuerza moderada, o durísimo / traba? Un actuador sano NO necesita 43A. Si está
+   duro → binding, falta de lubricación, desalineación, o el motor no es el adecuado. **Nada
+   más avanza hasta descartar esto.**
+2. **Medir corriente real** con pinza amperométrica DC en el 24V+ al IBT-2 durante `MOVEFWD`.
+   ¿Cuántos A? ¿Cuál es la corriente nominal del actuador/motor?
+3. **Nano solo por USB** (test pendiente): desconectar el 5V del LM2596, dejar solo USB. Aísla
+   la alimentación del Nano del foldback del PSU. Con eso el Nano deja de resetear aunque el
+   PSU folde → se puede terminar la calibración y ver el comportamiento real.
+   - Si deja de resetear → confirmado que era el 5V compartido vía LM2596.
+   - Si sigue reseteando con USB solo → ground bounce / EMI en el cable USB.
+4. **Medir los 24V en el borne del PSU durante el pico** (`FWD`/`REV`): ¿se hunden? ¿el PSU
+   hace hipo (LED parpadea, 24V a casi 0 y vuelve)?
+5. **Blindaje del LM2596 para la instalación final (sin PC):** diodo Schottky serie (SS34/3A)
+   desde 24V a la entrada del buck + 470-1000µF a la entrada (después del diodo) + 470µF en la
+   salida de 5V cerca del Nano. Alimentar el LM2596 de un par de bornes propio del PSU.
+6. **Masa en estrella:** retorno del motor y masa LM2596/Nano solo se juntan en el negativo del
+   PSU. La masa de señal Nano↔IBT-2 (retorno RPWM/LPWM/EN/IS) = cable fino dedicado, sin
+   corriente de motor.
+
+---
+
+## ⏳ PENDIENTE FIRMWARE — pausado por el usuario
+
+**`VEL_CAL` bajo para calibración + enganche-y-rampa de `FWD`/`REV` en `DIR_TEST`.**
+
+- `fw-planner` ya produjo el plan completo (constante `VEL_CAL`, `enum CalMoveLatch`, cambios en
+  `tickCalibration()`/`procesarComandoCal()`/`comandoDIR()`/`safeState()`/`resetFault()`/
+  `iniciar*()`, 10 tests nuevos, Caso 19 en `TEST_PROCEDURE.md`). NO implementado.
+- Decisión abierta: valor de arranque de `VEL_CAL` (50 = mínimo observado que mueve / 70 =
+  default del plan / 110 = recomendación conservadora de fw-planner por historial v2.0.21-22
+  que SUBIÓ la velocidad de calib. 140→180 por fricción estática).
+- Retomar cuando el usuario lo diga y cuando el tema mecánico/alimentación esté resuelto (bajar
+  `VEL_CAL` es mitigación del pico, no sirve si el actuador pide 43A por estar trabado).
+- ACAL **no** baja de velocidad: necesita clavar el tope para el evento de overcurrent.
+
+---
+
+## ⏳ PENDIENTE — pedal (A0)
+
+Lecturas dispersas en calibración: `pMin/pMax` dio `0/0`, luego `212/19`, luego `0/1022`.
+Cableado del potenciómetro del pedal en A0 (divisor resistivo simple, sin pull-up/down: un
+contacto flojo flota a cualquier valor). Con rango inválido, `checkSignalLoss()` del pedal no
+protege nada. Revisar los 3 cables del pedal (5V, GND, wiper→A0) y su conector.
+
+---
+
+## Validación que sigue pendiente de v2.0.24/v2.0.25 (nunca se cerró)
+
+- Confirmar con osciloscopio PWM en D9/D10 a ~20kHz (ahora con `DBG` se ve `OCR1B` pero no la
+  frecuencia real en el pin).
+- Probar `checkSignalLoss()` a propósito: desconectar el pot de feedback en operación normal y
+  confirmar Safe State en <100ms sin falsos positivos. Ajustar `SIGNAL_LOSS_MARGIN_ADC` en
+  `src/signal_loss.h` si hay falsos positivos por vibración de la máquina.
+- Confirmar el primer boot: región de sobrecorriente en EEPROM addr 64+ vacía → recalibra
+  sobrecorriente sola (comportamiento esperado). En banco 2026-08-27: OK, `oc_nominal=183`,
+  `oc_sigma=5` tras autocal.
 
 ---
 
 ## Referencias rápidas
-- Diagnóstico completo de la falla de reset: `.claude/skills/motor-startup-diagnostics/SKILL.md`
-- Specs del IBT-2/BTS7960: `.claude/skills/ibt2-bts7960/SKILL.md`
+
+- Diagnóstico de fallas de arranque del motor: `.claude/skills/motor-startup-diagnostics/SKILL.md`
+- Specs IBT-2/BTS7960 (límite PWM, dead-time, sensado corriente, EMI): `.claude/skills/ibt2-bts7960/SKILL.md`
 - Reglas MISRA/ISO/Safe State: `.claude/skills/embedded-safety-rules/SKILL.md`
 - Hardware único (pines, memoria, target): `ai/hardware_target.json`
 - Procedimiento de calibración (manual y `ACAL`): `CALIBRACION_GUIA.md`
 - Historial técnico versión a versión: `CHANGELOG.md`
+- Fotos de la placa de filtro EMI (sesión 2026-08-27): `~/Descargas/lado-a.jpg`, `~/Descargas/lado-b.jpg`

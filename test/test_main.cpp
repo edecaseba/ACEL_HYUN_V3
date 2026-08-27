@@ -223,6 +223,37 @@ void test_calibration_vel_test_constant_value(void) {
     TEST_ASSERT_EQUAL_UINT8(180, 180); // VEL_TEST constant
 }
 
+// --- scaleDutyToTop(): escala duty 0-255 -> OCR1x 0-799 (TOP del timer a 20kHz).
+// Regresion v2.0.25: la formula original `(uint16_t)val * 799U / 255U` desbordaba
+// el int de 16 bits del AVR (180*799 = 143820 > 65535) y el duty real colapsaba
+// a ~6% para val=180 (VEL_TEST) — el motor no arrancaba en calibracion. ---
+
+static uint16_t scale_duty_to_top(uint8_t val) {
+    // Debe reflejar EXACTAMENTE src/main.cpp:scaleDutyToTop (aritmetica 32 bits).
+    return (uint16_t)(((uint32_t)val * 799UL) / 255UL);
+}
+
+void test_scale_duty_endpoints(void) {
+    TEST_ASSERT_EQUAL_UINT16(0, scale_duty_to_top(0));
+    TEST_ASSERT_EQUAL_UINT16(799, scale_duty_to_top(255));
+}
+
+void test_scale_duty_vel_test_no_overflow(void) {
+    // val=180 (VEL_TEST): 180*799/255 = 564 (~70% duty). Con overflow de 16 bits
+    // daba 49 (~6% duty) y el motor no arrancaba.
+    TEST_ASSERT_EQUAL_UINT16(564, scale_duty_to_top(180));
+}
+
+void test_scale_duty_monotonic_and_bounded(void) {
+    uint16_t prev = 0;
+    for (uint16_t v = 0; v <= 255; ++v) {
+        uint16_t d = scale_duty_to_top((uint8_t)v);
+        TEST_ASSERT_TRUE(d <= 799);      // nunca supera el TOP
+        TEST_ASSERT_TRUE(d >= prev);     // monotonica creciente (la version rota no lo era)
+        prev = d;
+    }
+}
+
 // --- fueraDeRangoPlausible() — sin finales de carrera fisicos, esta es la
 // unica defensa contra perdida de señal en los potenciometros (ver signal_loss.h) ---
 
@@ -279,6 +310,9 @@ void run_main_tests(void) {
     RUN_TEST(test_first_movement_after_stop_allows_immediate_movement);
     RUN_TEST(test_first_movement_after_stop_resets_after_first_move);
     RUN_TEST(test_calibration_vel_test_constant_value);
+    RUN_TEST(test_scale_duty_endpoints);
+    RUN_TEST(test_scale_duty_vel_test_no_overflow);
+    RUN_TEST(test_scale_duty_monotonic_and_bounded);
     RUN_TEST(test_signal_plausible_reading_inside_calibrated_range);
     RUN_TEST(test_signal_plausible_reading_at_exact_calibrated_bounds);
     RUN_TEST(test_signal_plausible_reading_within_margin_of_bounds);

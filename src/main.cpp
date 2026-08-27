@@ -261,12 +261,19 @@ void initMotorHardware() {
     digitalWrite(PIN_EN, HIGH);
 }
 
-// Escribe un duty 0-255 escalado al TOP real del timer (799). analogWrite()
-// escribe el valor 0-255 tal cual en OCR1x, lo que contra un TOP=799 limitaba
-// la autoridad real del motor a ~32% de duty maximo. Tambien re-habilita el
-// bit COM1x1 en cada llamada por si detener() lo desactivo via digitalWrite().
+// Escala un duty 0-255 al TOP real del timer (ICR1=799). analogWrite() escribia
+// el 0-255 tal cual, lo que contra TOP=799 topaba la autoridad real en ~32%.
+// 32 bits OBLIGATORIO: val*799 llega a 203745 y desborda el int de 16 bits del
+// AVR (max 65535). Con el overflow, cualquier val>81 colapsaba el duty real a
+// casi cero y el motor no arrancaba (regresion v2.0.24, corregido v2.0.26).
+static inline uint16_t scaleDutyToTop(uint8_t val) {
+    return static_cast<uint16_t>((static_cast<uint32_t>(val) * 799UL) / 255UL);
+}
+
+// Re-habilita el bit COM1x1 en cada llamada por si detener() lo desactivo via
+// digitalWrite() (Arduino hace turnOffPWM() y limpia COM1x1 en esos pines).
 static void pwmWriteMotor(uint8_t pin, uint8_t val) {
-    uint16_t duty = (static_cast<uint16_t>(val) * 799U) / 255U;
+    uint16_t duty = scaleDutyToTop(val);
     if (pin == PIN_L_PWM) {
         TCCR1A |= static_cast<uint8_t>(1 << COM1A1);
         OCR1A = duty;
@@ -275,6 +282,10 @@ static void pwmWriteMotor(uint8_t pin, uint8_t val) {
         OCR1B = duty;
     }
 }
+
+#ifdef UNITY_TEST
+uint16_t test_scaleDutyToTop(uint8_t v) { return scaleDutyToTop(v); }
+#endif
 
 // Rampa de duty no bloqueante (sin delay(), no interfiere con el watchdog):
 // limita el salto de PWM por llamada para evitar el pico de corriente de
@@ -1172,6 +1183,44 @@ static void procesarComando() {
     if (strcmp(cmdBuffer, "STOP") == 0) {
         detener();
         Serial.println(F("Motor detenido por comando."));
+        return;
+    }
+    if (strcmp(cmdBuffer, "DBG") == 0) {
+        Serial.println(F("--- DBG ---"));
+        Serial.print(F("mode="));        Serial.print(static_cast<uint8_t>(sysMode));
+        Serial.print(F(" calState="));   Serial.print(static_cast<uint8_t>(calState));
+        Serial.print(F(" faulted="));    Serial.print(sysState.isFaulted ? 1 : 0);
+        Serial.print(F(" dir="));        Serial.print(static_cast<uint8_t>(sysState.currentDirection));
+        Serial.print(F(" deadTime="));   Serial.println(deadTimeActive ? 1 : 0);
+        Serial.print(F("cfg.cv=0x"));    Serial.print(cfg.cv, HEX);
+        Serial.print(F(" accelIsFwd=")); Serial.print(cfg.accelIsFwd ? 1 : 0);
+        Serial.print(F(" pMin="));       Serial.print(cfg.pMin);
+        Serial.print(F(" pMax="));       Serial.print(cfg.pMax);
+        Serial.print(F(" mMin="));       Serial.print(cfg.mMin);
+        Serial.print(F(" mMax="));       Serial.println(cfg.mMax);
+        Serial.print(F("rampedVel="));   Serial.print(rampedVel);
+        Serial.print(F(" TCCR1A=0x"));   Serial.print(TCCR1A, HEX);
+        Serial.print(F(" TCCR1B=0x"));   Serial.print(TCCR1B, HEX);
+        Serial.print(F(" ICR1="));       Serial.print(ICR1);
+        Serial.print(F(" OCR1A="));      Serial.print(OCR1A);
+        Serial.print(F(" OCR1B="));      Serial.println(OCR1B);
+        Serial.print(F("DDRB=0x"));      Serial.print(DDRB, HEX);
+        Serial.print(F(" PORTB=0x"));    Serial.print(PORTB, HEX);
+        Serial.print(F(" PINB=0x"));     Serial.print(PINB, HEX);
+        Serial.print(F(" (D8="));        Serial.print((PINB >> 0) & 1);
+        Serial.print(F(" D9="));         Serial.print((PINB >> 1) & 1);
+        Serial.print(F(" D10="));        Serial.print((PINB >> 2) & 1);
+        Serial.println(F(")"));
+        Serial.print(F("A2 raw x8:"));
+        for (uint8_t i = 0; i < 8; ++i) {
+            Serial.print(' ');
+            Serial.print(analogRead(PIN_IS_SENSE));
+        }
+        Serial.println();
+        Serial.print(F("oc_cal="));      Serial.print(oc_isCalibrated() ? 1 : 0);
+        Serial.print(F(" oc_nominal=")); Serial.print(oc_getNominal());
+        Serial.print(F(" oc_sigma="));   Serial.print(oc_getSigma());
+        Serial.print(F(" filtCurrent="));Serial.println(static_cast<uint16_t>(filterCurrent.filteredValue));
         return;
     }
 
