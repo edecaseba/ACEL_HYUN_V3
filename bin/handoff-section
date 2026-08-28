@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# handoff-section — extrae UNA sección "## N." (con sus subsecciones "### N.x")
+# de un archivo de plan a su propio archivo, para que fw-coder lea sólo su
+# parte y el texto no pase por el contexto de Claude.
+#
+# Adaptado de docs/superpowers-main/skills/subagent-driven-development/scripts/task-brief
+# (nuestros planes usan secciones "## N. Título", no "## Task N").
+#
+# Uso:  bin/handoff-section PLAN_FILE N [OUTFILE]
+# Default OUTFILE: <mismo dir>/<slug>.section-N.md
+set -euo pipefail
+
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "uso: bin/handoff-section PLAN_FILE N [OUTFILE]" >&2
+  exit 2
+fi
+
+plan=$1
+n=$2
+[ -f "$plan" ] || { echo "no existe: $plan" >&2; exit 2; }
+
+if [ $# -eq 3 ]; then
+  out=$3
+else
+  dir=$(dirname "$plan")
+  slug=$(basename "$plan" .md)
+  out="$dir/${slug}.section-${n}.md"
+fi
+
+awk -v n="$n" '
+  /^```/ { infence = !infence }
+  !infence && /^##[ \t]+[0-9]+\./ {
+    # arranca "## <n>." — para en la próxima "## <otro número>."
+    intask = ($0 ~ ("^##[ \t]+" n "\\."))
+  }
+  intask { print }
+' "$plan" > "$out"
+
+if [ ! -s "$out" ]; then
+  echo "sección ${n} no encontrada en ${plan} (no hay encabezado '## ${n}.')" >&2
+  exit 3
+fi
+
+echo "escrito ${out}: $(wc -l < "$out" | tr -d ' ') líneas"

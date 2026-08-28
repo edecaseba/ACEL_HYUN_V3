@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# review-package — empaqueta un rango de commits (lista + stat + diff con
+# contexto) en UN archivo que fw-reviewer / Claude leen en una sola llamada.
+# El diff nunca entra al contexto del que despacha la review.
+#
+# Adaptado de docs/superpowers-main/skills/subagent-driven-development/scripts/review-package
+#
+# Uso:  bin/review-package BASE HEAD [OUTFILE]
+#   BASE = commit del que arrancó la rama/tarea (p.ej. `git merge-base main HEAD`)
+#          NUNCA HEAD~1 (descarta todos los commits menos el último).
+# Default OUTFILE: ai/shared/handoffs/review-<base7>..<head7>.diff
+set -euo pipefail
+
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "uso: bin/review-package BASE HEAD [OUTFILE]" >&2
+  exit 2
+fi
+
+base=$1
+head=$2
+root=$(git rev-parse --show-toplevel)
+
+git rev-parse --verify --quiet "$base" >/dev/null || { echo "BASE inválido: $base" >&2; exit 2; }
+git rev-parse --verify --quiet "$head" >/dev/null || { echo "HEAD inválido: $head" >&2; exit 2; }
+
+if [ $# -eq 3 ]; then
+  out=$3
+else
+  mkdir -p "$root/ai/shared/handoffs"
+  out="$root/ai/shared/handoffs/review-$(git rev-parse --short "$base")..$(git rev-parse --short "$head").diff"
+fi
+
+{
+  echo "# Review package: ${base}..${head}"
+  echo
+  echo "## Commits"
+  git log --oneline "${base}..${head}"
+  echo
+  echo "## Archivos cambiados"
+  git diff --stat "${base}..${head}"
+  echo
+  echo "## Diff (-U10)"
+  git diff -U10 "${base}..${head}"
+} > "$out"
+
+commits=$(git rev-list --count "${base}..${head}")
+echo "escrito ${out}: ${commits} commit(s), $(wc -c < "$out" | tr -d ' ') bytes"
