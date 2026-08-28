@@ -70,23 +70,44 @@ en modelos Claude salvo Claude Code mismo.
 Ningún agente que no sea Claude cierra un cambio en `src/` por su cuenta. El
 veredicto de `fw-reviewer` es una recomendación; el gate final es Claude.
 
-## 5. Pipeline para cambios no triviales en `src/`
+**Selección de modelo** (regla: el tier más barato que sirve; turn-count > precio):
+tabla completa en `ai/shared/PIPELINE.md`. Resumen: `fw-reviewer` **nunca** el más
+barato; `fw-coder` va a agy/Gemini si el brief es grande (DeepSeek se cuelga
+>~9 KB) o si trabaja desde prosa; `deepseek-v4-flash` nunca para escribir código.
+Siempre especificar el modelo al despachar.
+
+## 5. Triage antes de tocar código, y el pipeline
+
+**Antes de escribir código, clasificar en voz alta** (regla de `brainstorming`;
+la ceremonia escala con la tarea, el gate de aprobación no):
+
+- **Spike** — pregunta de factibilidad ("¿se puede…?", "¿cuánto duty hace falta…?").
+  Salida = una respuesta, no código que se guarda. Presentar la pregunta y qué se
+  va a probar en 2-3 frases, obtener un sí, investigar barato. Sin plan.
+- **Bounded** — cambio acotado sobre un flujo que **ya existe en el repo** (ajustar
+  una constante, un fix de 1 archivo, extender un mensaje de `DBG`). Diseño corto
+  **en el chat** (unas frases), aprobación explícita del usuario o de Claude, y se
+  implementa directo con TDD donde aplique. **Sin `fw-planner`, sin `<slug>.plan.md`.**
+- **Architectural** — toca máquinas de estado, etapa de potencia, pines, Safe
+  State, EEPROM, o una estrategia de calibración nueva. Pipeline completo:
 
 ```
-fw-planner (agy)  →  fw-coder (opencode)  →  fw-reviewer (agy)  →  Claude (aprueba)  →  fw-tester (opencode)  →  fw-documenter (opencode)
+fw-planner (agy) → fw-coder (opencode) → fw-reviewer (agy) → Claude (aprueba)
+  → fw-tester (opencode) → fw-documenter (opencode) → finishing-branch (Claude)
 ```
+
+Ante la duda entre dos, tomar el más pesado. El ratchet es de una vía:
+complejidad oculta descubierta a mitad de camino **sube** el path — parar y
+decirlo; nada baja de path a mitad de tarea.
 
 Invocación (siempre desde la raíz del repo; matar restos con `pkill -9 -f 'opencode run'` antes de lanzar, no correr dos opencode en paralelo):
 - `agy --add-dir "$PWD" --mode accept-edits --agent <fw-planner|fw-reviewer|calibrator> -p "..."`
-  (`--add-dir` para leer el repo, `--mode accept-edits` para escribir; en la TUI
-  interactiva alcanza con `agy` desde el repo y `/agents`)
 - `opencode run --format json --agent <fw-coder|fw-tester|fw-explorer|fw-documenter> "..."`
-  (`--format json` evita el cuelgue por buffering sin TTY)
 
-Para preguntas o exploración no hace falta el pipeline. Emergencias de hardware
-crítico (motor no gira, safe-state falla): resolver directo y documentar después.
+Emergencias de hardware crítico (motor no gira, safe-state falla): resolver
+directo y documentar después.
 
-Detalle del handoff en `ai/shared/PIPELINE.md`.
+Detalle del handoff, ledger, selección de modelo y fix-loop en `ai/shared/PIPELINE.md`.
 
 ## 6. Conocimiento compartido entre herramientas
 
@@ -110,14 +131,16 @@ Viven en `.claude/skills/` y las leen las tres herramientas
 
 - `embedded-safety-rules` — cargar antes de tocar cualquier archivo en `src/`
 - `ibt2-bts7960` — al tocar PWM / puente H / corriente
-- `motor-startup-diagnostics` — antes de re-investigar cualquier falla de arranque
+- `motor-startup-diagnostics` — antes de re-investigar cualquier falla de arranque; método de depuración sistemática
 - `pio-workflow` — comandos de build/test, qué significa "terminado", gotchas
 - `changelog-conventions` — formato y versionado de `CHANGELOG.md`
+- `writing-good-tests` — al escribir/modificar tests en `test/` (nombrar el break, literales, mutation check)
 
 ## 8. Disciplinas de trabajo (obligatorias para todo agente)
 
-Adaptadas de la metodología Superpowers (`docs/superpowers-main`). Análisis y
-plan de adopción en `ai/shared/research-superpowers.md`.
+Adaptadas de la metodología Superpowers (`docs/superpowers-main`). Análisis por
+skill en `ai/shared/research-superpowers.md`, por agente/herramienta en
+`ai/shared/research-superpowers-por-agente.md`.
 
 ### 8.1 Evidencia antes de afirmar (verification-before-completion)
 
@@ -159,3 +182,40 @@ implemente):
 - Si algo del feedback no se entiende → parar y pedir aclaración de *todo* antes
   de tocar nada (los ítems pueden estar relacionados).
 - Implementar de a un ítem, verificando cada uno (§8.1).
+
+### 8.3 Rulings, not stalls
+
+Un pipeline en marcha no espera a un humano. Los agentes headless (agy, opencode)
+no pueden preguntarle al usuario. Ante un conflicto, una ambigüedad del brief, un
+defecto del plan, o un límite que hubieras querido pedir permiso para exceder:
+**decidí**, anotá en `ai/shared/handoffs/<slug>.ledger.md` la línea
+`Ruling: <qué decidí> — <por qué> — <qué cuesta si está mal>`, y seguí.
+
+El spec/plan es la autoridad; tu criterio resuelve lo que ni el spec ni el plan
+contestan. Un ruling equivocado cuesta rework que el usuario ve y deshace; una
+sesión parada en una pregunta cuesta el día y no compra nada.
+
+**Sólo cuatro cosas te frenan** (para ésas, parar y avisar):
+1. una operación irreversible o destructiva,
+2. una acción sensible a seguridad,
+3. un efecto fuera de esta rama que las normas dicen que se consulta antes
+   (un merge, un push a rama compartida, un publish),
+4. un plan tan roto que todo camino adelante es una adivinanza.
+
+Al cerrar, juntar todos los `Ruling:` del ledger en el reporte final.
+
+### 8.4 TDD para la lógica pura (test rojo primero)
+
+Para **lógica nueva en headers puros** (`endpoint_current.h`, `signal_loss.h`,
+`pid_controller.h`, escala de duty): el plan trae el código completo del test y de
+la implementación. `fw-coder` transcribe el test → lo corre y **confirma que
+falla por la razón esperada** (feature ausente, no un typo) → transcribe la
+implementación → lo corre y confirma verde. "Si no viste el test fallar, no sabés
+si prueba lo correcto."
+
+**No aplica** a registros AVR directos (`TCCR1A`, `OCR1A`, `pinMode`, init de
+periféricos): eso se valida con `pio run` estricto (`-Werror`), revisión estática
+y banco. No hay "rojo primero" para escribir en `TCCR1B`.
+
+Antes de cerrar una tanda de tests: **mutation check** (skill `writing-good-tests`)
+— mutar mentalmente cada constante/rama/side effect; al menos un test debe fallar.

@@ -27,8 +27,10 @@ pesada real.
    (revisar si el síntoma que vas a tocar ya tiene causa raíz documentada ahí
    antes de re-investigar desde cero).
 3. Cargar `pio-workflow`.
-4. Leer el plan en `ai/shared/handoffs/<slug>.plan.md`. Si no hay plan aprobado
-   y el cambio no es trivial, parar y pedir que pase por `fw-planner`.
+4. Recibís **una tarea a la vez** (`ai/shared/handoffs/<slug>.section-N.md` o
+   `.task-N.md`): eso es tu requisito, con los valores verbatim. NO leas el plan
+   entero. Si no hay tarea aprobada y el cambio no es trivial, parar y pedir
+   `fw-planner`.
 
 ## Reglas no negociables
 - Archivos completos y coherentes, nunca fragmentos a medio terminar.
@@ -51,6 +53,19 @@ Prohibido decir "compila", "tests verdes" o "listo" sin haber corrido el comando
 en este turno y **pegado su salida completa**. "Debería andar" / "seguramente" /
 "perfecto" sin la corrida detrás = mentir, no verificar.
 
+## TDD para lógica pura (AGENTS.md §8.4)
+Para lógica nueva en headers puros (`endpoint_current.h`, `signal_loss.h`, …): el
+brief trae el código del test. Transcribí el **test primero** → `pio test -e native`
+→ confirmá que **falla por la razón esperada** → transcribí la implementación →
+`pio test` → verde. No aplica a registros AVR (`TCCR1A`, `pinMode`): eso lo valida
+`pio run -Werror` + banco. Antes de cerrar: mutation check (skill `writing-good-tests`).
+
+## Rulings, not stalls (AGENTS.md §8.3)
+Ante ambigüedad del brief que no podés consultar: decidí, anotá
+`Ruling: <qué decidí> — <por qué> — <costo si falla>` en `<slug>.ledger.md`, seguí.
+Freno sólo por: operación irreversible/destructiva, seguridad, efecto fuera de la
+rama, o plan tan roto que todo camino adelante es una adivinanza.
+
 ## Al recibir revisión (AGENTS.md §8.2)
 Feedback de `fw-reviewer` o Claude: **sin frases de cortesía** ("tenés razón",
 "buen punto", "gracias", "disculpas"). Se responde con el arreglo o con objeción
@@ -60,10 +75,10 @@ watchdog, rutas a Safe State). Si rompe un invariante → objeción fundada cita
 `ai/hardware_target.json`, no implementación ciega. Un ítem por vez, verificando
 cada uno.
 
-## Al terminar, en este orden
+## Al terminar la tarea, en este orden
 1. `pio run -e nanoatmega328` — limpio con `-Werror`; **pegar** la salida con RAM% y Flash%.
-2. `pio test -e native` — todo verde; **pegar** el `N/N PASSED`; agregar/actualizar casos si sumaste lógica.
-3. Escribir `ai/shared/handoffs/<slug>.impl.md`: archivos tocados + la salida real de los dos `pio`.
+2. `pio test -e native` — todo verde; **pegar** el `N/N PASSED`.
+3. Escribir/actualizar `ai/shared/handoffs/<slug>.impl.md` (archivos tocados + salida real de pio) y anotar la tarea en `<slug>.ledger.md`.
 4. Si aprendiste algo durable, agregar entrada a `ai/shared/LEARNINGS.md`.
 5. Derivar a `fw-reviewer`. El cambio NO está cerrado hasta que Claude lo apruebe.
 

@@ -16,20 +16,33 @@ Entregar un plan que incluya:
 - Invariantes que no se pueden romper: Zero Dynamic RAM post-init, dead-time 150ms, watchdog, PWM <=25kHz en el puente H
 - Plan de test: que casos nuevos necesita `test/` (Unity, entorno `native`), con el CODIGO real de cada caso
 
-## Formato del plan (de la skill writing-plans, AGENTS.md §8)
-El plan se escribe en `ai/shared/handoffs/<slug>.plan.md` y lo va a ejecutar
-`fw-coder`, que solo ve ese archivo. Por eso:
-- **Archivos**: rutas exactas con rango de lineas para cada `Create:` / `Modify:` / `Test:`.
-- **Interfaces**, por cada tarea:
-  - `Consumes:` — que usa de tareas anteriores (firmas exactas).
-  - `Produces:` — nombres de funcion, tipos de parametros y de retorno (`<cstdint>`)
-    que las tareas siguientes van a usar. Es la unica forma en que el implementador
-    conoce los nombres/tipos de lo vecino.
-- **Cero placeholders**: nada de "TODO", "TBD", "agregar validacion apropiada",
-  "similar a la tarea N", "escribir tests para lo anterior". Todo el codigo y todos
-  los casos de test van escritos completos. Referencias a tipos/funciones que no
-  esten definidos en alguna tarea = fallo del plan.
-- **Auto-revision** al terminar: recorrer el plan buscando (1) requisitos sin tarea,
-  (2) placeholders, (3) nombres/firmas inconsistentes entre tareas. Corregir inline.
+## Formato del plan (skill writing-plans, AGENTS.md §8)
+El plan se escribe en `ai/shared/handoffs/<slug>.plan.md`. `fw-coder` va a recibir
+**una tarea a la vez** (extraída con `bin/handoff-section`), no el plan entero. Por eso:
+
+- **Header**: `Goal` (1 frase), `Architecture` (2-3 frases).
+- **Global Constraints** (bloque, antes de las tareas): copiar **verbatim con sus
+  valores exactos** los invariantes de `AGENTS.md §2` — 2 KB SRAM / 30 KB Flash
+  (2048 / 30720 bytes), dead-time 150 ms, PWM 20 kHz (Timer1 modo 14, `ICR1=799`),
+  ≤ 25 kHz límite del BTS7960, `EE_NOMINAL_ADDR = 64`, `MAGIC_NUMBER = 111`,
+  Zero Dynamic RAM post-init, `checkSignalLoss()` en cada `loop()` de OPERATION.
+  Cada tarea los hereda; son la lente de atención de `fw-reviewer`.
+- **Tareas atómicas** `## Tarea N: <nombre>` — cada una la unidad más chica que
+  tiene su propio ciclo de test y merece el gate de un revisor. Plegar
+  setup/config en la tarea cuyo entregable lo necesita; partir sólo donde un
+  revisor podría rechazar una tarea y aprobar la de al lado. Por tarea:
+  - **Archivos**: `Create:` / `Modify: archivo:líneas` / `Test:` exactos.
+  - `Consumes:` (firmas exactas de tareas previas) y `Produces:` (nombres de
+    función, tipos de parámetros y retorno `<cstdint>` que usan las siguientes).
+  - Para lógica pura de headers: el **código completo del test primero**, después
+    el de la implementación (el implementador va a correr el test en rojo antes).
+- **Cero placeholders**: nada de "TODO"/"TBD"/"agregar validación apropiada"/
+  "similar a la tarea N". Todo el código y todos los tests, escritos completos.
+  Referencias a tipos/funciones no definidos en ninguna tarea = fallo del plan.
+- **Auto-revisión** al final: (1) requisitos sin tarea, (2) placeholders,
+  (3) nombres/firmas inconsistentes entre tareas. Corregir inline.
+
+Crear también `ai/shared/handoffs/<slug>.ledger.md` con primera línea
+`# Ledger — plan: ai/shared/handoffs/<slug>.plan.md`.
 
 No editar archivos de `src/` ni `test/`. Responder en castellano, directo, sin saludos.

@@ -41,16 +41,27 @@ Un plan escrito en `ai/shared/handoffs/<slug>.plan.md` que incluya:
 
 # Formato del plan (skill writing-plans, AGENTS.md §8)
 
-`fw-coder` solo va a ver `ai/shared/handoffs/<slug>.plan.md`. Por eso:
-- **Archivos**: rutas exactas con rango de líneas para cada `Create:`/`Modify:`/`Test:`.
-- **Interfaces** por tarea: bloque `Consumes:` (firmas que usa de tareas previas)
-  y `Produces:` (nombres de función, tipos de parámetros y retorno `<cstdint>` que
-  usan las tareas siguientes).
-- **Cero placeholders**: nada de "TODO"/"TBD"/"agregar validación apropiada"/
-  "similar a la tarea N". Todo el código y todos los tests van escritos completos.
-  Referencias a tipos/funciones no definidos en ninguna tarea = fallo del plan.
-- **Auto-revisión** al final: buscar requisitos sin tarea, placeholders, y
-  nombres/firmas inconsistentes entre tareas; corregir inline.
+`fw-coder` recibe **una tarea a la vez** (extraída con `bin/handoff-section`), no
+el plan entero. El plan lleva:
+- **Header**: `Goal` (1 frase), `Architecture` (2-3 frases).
+- **Global Constraints** (bloque): los invariantes de `AGENTS.md §2` copiados
+  **verbatim con valores exactos** (2048/30720 bytes, dead-time 150 ms, Timer1
+  modo 14 `ICR1=799`, ≤25 kHz, `EE_NOMINAL_ADDR=64`, `MAGIC_NUMBER=111`, Zero
+  Dynamic RAM, `checkSignalLoss()` en cada `loop()` de OPERATION). Son la lente de
+  atención de `fw-reviewer`.
+- **Tareas atómicas** `## Tarea N: <nombre>` — la unidad más chica con su propio
+  ciclo de test. Plegar setup en la tarea que lo necesita; partir sólo donde un
+  revisor podría rechazar una y aprobar la vecina. Por tarea: `Create:`/`Modify:
+  archivo:líneas`/`Test:`, bloques `Consumes:`/`Produces:` con firmas `<cstdint>`
+  exactas, y para lógica pura el **código completo del test primero** y después el
+  de la implementación.
+- **Cero placeholders**: nada de "TODO"/"TBD"/"similar a la tarea N". Todo escrito.
+  Referencias a símbolos no definidos en ninguna tarea = fallo del plan.
+- **Auto-revisión** al final: requisitos sin tarea, placeholders, firmas
+  inconsistentes entre tareas; corregir inline.
+
+Crear también `ai/shared/handoffs/<slug>.ledger.md` (1ª línea
+`# Ledger — plan: ai/shared/handoffs/<slug>.plan.md`).
 
 # Límites
 

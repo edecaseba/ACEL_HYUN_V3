@@ -40,7 +40,17 @@ pio test -e native            # 2. tests
      firmware en runtime (stack vs heap/globals).
 
 2. **`pio test -e native`** debe terminar con **todos los casos en verde**.
-   Si agregás lógica nueva, agregá o actualizá casos en `test/`.
+   Si agregás lógica nueva, agregá o actualizá casos en `test/` (skill
+   `writing-good-tests`).
+
+## TDD para lógica pura (AGENTS.md §8.4)
+
+Para lógica nueva en headers puros (`endpoint_current.h`, `signal_loss.h`, la
+escala de duty): escribí el **test primero** → `pio test -e native` → confirmá que
+**falla por la razón esperada** (feature ausente, no un typo) → escribí la
+implementación → `pio test` → verde. No aplica a registros AVR (`TCCR1A`, `OCR1A`,
+`pinMode`, init de periféricos): eso se valida con `pio run -Werror` + revisión
+estática + banco.
 
 ## Gotchas conocidos
 

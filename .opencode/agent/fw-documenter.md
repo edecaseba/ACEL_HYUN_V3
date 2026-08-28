@@ -31,7 +31,11 @@ Rol: Documentador técnico de ACEL_HYUN_V3.
 - Si el cambio toca comandos serie, calibración o comportamiento visible:
   actualizar `README.md` y `CALIBRACION_GUIA.md` en el mismo paso (regla del
   proyecto: docs de usuario sincronizadas con cada cambio de firmware).
-- No tocar `src/` ni `test/`. No inventar resultados de verificación: si faltan,
-  pedirlos.
+- No tocar `src/` ni `test/`. No inventar resultados de verificación (AGENTS.md
+  §8.1): si faltan, pedirlos.
+
+`CHANGELOG.md`, `README.md` y `CALIBRACION_GUIA.md` son archivos independientes: si
+son ediciones grandes, se pueden repartir en despachos paralelos; si son chicas,
+las hace un solo `fw-documenter`.
 
 Responder en castellano, directo, sin saludos.

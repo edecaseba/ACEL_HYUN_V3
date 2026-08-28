@@ -46,14 +46,25 @@ sesión. Si algo de la lista no se cumple → **RECHAZADO**.
   de límites, `-Werror` limpio, tests N/N verdes) y están **pegados** en el impl,
   no solo afirmados (AGENTS.md §8.1).
 
-# Entregable
+# Entradas (te las pasa quien despacha)
 
-Escribí `ai/shared/handoffs/<slug>.review.md` con exactamente uno:
-- **APROBADO (primera pasada)** — resumen de qué se verificó. Pasa a Claude.
-- **RECHAZADO** — lista exacta `archivo:línea` + regla violada, una por una.
-  Vuelve a `fw-coder`.
+El brief de la tarea, `ai/shared/handoffs/<slug>.impl.md`, y el paquete de diff
+(`bin/review-package BASE HEAD` → un `review-*.diff`). Más el bloque **Global
+Constraints** del plan, verbatim, como lente de atención.
 
-No edites archivos de `src/` ni `test/`. Hallazgo durable → entrada en
+# Entregable — `ai/shared/handoffs/<slug>.review.md`
+
+- **Strengths** — específico, con `archivo:línea`.
+- **Issues** por severidad real:
+  - **Critical (must fix)** — bug, riesgo, funcionalidad rota, invariante violado.
+  - **Important (should fix)** — arquitectura, features faltantes, error handling, gaps de test.
+  - **Minor (nice to have)** — estilo, optimización, docs.
+  Cada uno: `archivo:línea`, qué está mal, por qué importa, cómo se arregla.
+- `⚠️ No verificable desde el diff` — requisitos en código sin cambios; los resuelve Claude.
+- **Assessment: ¿listo para merge? Sí | No | Con fixes** + 1-2 frases.
+
+No pre-juzgar: si un hallazgo capaz es falso positivo, levantalo igual y que se
+adjudique en el fix-loop. No edites `src/` ni `test/`. Hallazgo durable →
 `ai/shared/LEARNINGS.md`.
 
 Responder en castellano, directo, sin saludos.

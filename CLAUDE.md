@@ -31,13 +31,16 @@ Pines clave: `PIN_POT_OP` A0, `PIN_POT_FEED` A1, `PIN_IS_SENSE` A2, `PIN_EN` D8,
 - `embedded-safety-rules` — MISRA/ISO/memoria/Safe State, cargar antes de tocar cualquier archivo en `src/`
 - `ibt2-bts7960` — specs del driver de motor, cargar al tocar PWM/puente H/corriente
 - `motor-startup-diagnostics` — causas raiz ya investigadas de fallas de arranque (reset del micro, PWM sin autoridad, EEPROM corrupta) — revisar ANTES de re-investigar un sintoma de arranque desde cero
-- `pio-workflow` — comandos de build/test, reporte RAM/Flash, que significa "terminado"
+- `pio-workflow` — comandos de build/test, reporte RAM/Flash, que significa "terminado", TDD para logica pura
 - `changelog-conventions` — formato y versionado de `CHANGELOG.md`
+- `writing-good-tests` — al escribir/modificar tests en `test/` (nombrar el break, literales, mutation check)
 
 Las skills viven en `.claude/skills/` y las comparten las tres herramientas (opencode via `opencode.jsonc`, agy via `.agents/skills.json`).
 
 ## Pipeline de agentes — multi-herramienta
-Para cambios no triviales en `src/`: `fw-planner` → `fw-coder` → `fw-reviewer` → **Claude aprueba** → `fw-tester` → `fw-documenter`. Para busquedas rapidas, `fw-explorer`. Para calibracion, `calibrator`. No hace falta el pipeline completo para preguntas o exploracion.
+**Triage antes de tocar codigo** (`AGENTS.md §5`): **Spike** (pregunta de factibilidad, sin codigo) / **Bounded** (cambio de 1 archivo sobre flujo existente → diseño corto en chat + aprobacion, sin `fw-planner`) / **Architectural** (maquina de estados, potencia, pines, Safe State, EEPROM → pipeline completo).
+
+Pipeline Architectural: `fw-planner` → `fw-coder` → `fw-reviewer` → **Claude aprueba** → `fw-tester` → `fw-documenter` → cierre (`finishing-a-development-branch`: suite entera + menu de integracion, no asumir merge). Handoff/ledger/seleccion de modelo/fix-loop de 5 rondas en `ai/shared/PIPELINE.md`. Disciplinas transversales en `AGENTS.md §8` (evidencia antes de afirmar, recepcion sin complacencia, rulings not stalls, TDD para logica pura).
 
 Los agentes estan repartidos entre tres herramientas para bajar el gasto de tokens de Claude (contrato completo en `AGENTS.md`, protocolo de handoff en `ai/shared/PIPELINE.md`):
 - **agy / Antigravity (Gemini 3 Pro)**: `fw-planner`, `fw-reviewer`, `calibrator`. Defs en `.agents/agents/*/agent.md`. Invocar: `agy --add-dir "$PWD" --mode accept-edits --agent <nombre> -p "..."`.

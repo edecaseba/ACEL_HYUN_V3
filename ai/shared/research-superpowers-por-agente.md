@@ -367,17 +367,22 @@ Ni los scripts ni `bin/` dependen de nada externo (bash + git + awk).
 
 ---
 
-## 11. Plan de adopción priorizado (esta revisión, además de lo ya hecho)
+## 11. Plan de adopción priorizado — **TODO APLICADO** (commit posterior a `b664b87`)
 
-| # | Ítem | Agente/herramienta | Esfuerzo | Impacto |
-|---|---|---|---|---|
-| 1 | **Ledger `<slug>.ledger.md`** + "Rulings, not stalls" | Claude + todos los agentes headless | bajo | muy alto (evita re-despachar trabajo hecho; destraba agentes que no pueden preguntar) |
-| 2 | **Triage Spike/Bounded/Architectural** antes del pipeline | Claude / `AGENTS.md §5` | bajo | alto (no correr 6 etapas para un fix de 3 líneas) |
-| 3 | **`writing-good-tests`** como skill/sección (mutation check, nombrar el break, no mirror assertions, no `sizeof` de copia) | fw-tester / fw-coder | medio | alto (nuestro test de `sizeof` ya es un ejemplo de lo que ataca) |
-| 4 | **Formato `code-reviewer.md`** (Strengths + 3 severidades + Assessment) + reglas de despacho de review (3 archivos, no pre-juzgar) | fw-reviewer / `PIPELINE.md` | bajo | medio-alto |
-| 5 | **Fix loop 5 rondas + escalada de modelo** al llegar al tope | fw-coder ↔ fw-reviewer / `PIPELINE.md` | medio | medio-alto (los loops que no convergen hoy no tienen corte) |
-| 6 | **TDD Red-Green** para lógica pura de headers (ver el test fallar primero) | fw-coder / fw-tester / `pio-workflow` | medio | medio |
-| 7 | **Header de plan + Global Constraints verbatim** | fw-planner | bajo | medio |
-| 8 | **Menú de `finishing-a-development-branch`** formalizado | Claude | bajo | bajo-medio |
-| 9 | `calibrator` carga `motor-startup-diagnostics`; task artifacts en agentes agy | calibrator / agy | bajo | bajo |
-| 10 | Model Selection explícito en cada despacho (`--model`, tier mínimo por rol) | `PIPELINE.md` | bajo | medio (ahorro real) |
+| # | Ítem | Dónde quedó | Estado |
+|---|---|---|---|
+| 1 | Ledger `<slug>.ledger.md` + "Rulings, not stalls" | `AGENTS.md §8.3`, `PIPELINE.md` (sección Ledger), prompts de fw-planner (lo crea), fw-coder | ✅ |
+| 2 | Triage Spike/Bounded/Architectural | `AGENTS.md §5`, `CLAUDE.md`, `PIPELINE.md` | ✅ |
+| 3 | `writing-good-tests` (mutation check, nombrar el break, no mirror assertions, no `sizeof` de copia) | **skill nueva** `.claude/skills/writing-good-tests/SKILL.md`; prompts de fw-tester (ambos); `AGENTS.md §7`/§8.4 | ✅ |
+| 4 | Formato `code-reviewer.md` (Strengths + 3 severidades + Assessment) + reglas de despacho | `.claude/agents/fw-reviewer.md`, `.agents/agents/fw-reviewer/agent.md`, `PIPELINE.md` paso 4 | ✅ |
+| 5 | Fix-loop 5 rondas + escalada de modelo | `PIPELINE.md` paso 5 | ✅ |
+| 6 | TDD Red-Green para lógica pura de headers | `AGENTS.md §8.4`, `pio-workflow/SKILL.md`, prompts de fw-coder (ambos) | ✅ |
+| 7 | Header de plan + Global Constraints verbatim | prompts de fw-planner (ambos), `PIPELINE.md` paso 2 | ✅ |
+| 8 | Menú de `finishing-a-development-branch` | `PIPELINE.md` paso 8, `CLAUDE.md` | ✅ |
+| 9 | calibrator carga `motor-startup-diagnostics`; task artifacts en agy | `.claude/agents/calibrator.md`, `.agents/agents/calibrator/agent.md` | ✅ |
+| 10 | Model Selection explícito por rol | `AGENTS.md §4`, `PIPELINE.md` (tabla de selección de modelo) | ✅ |
+
+**Deuda registrada** (no bloqueante): `test_endpoint_config_sizeof_and_eeprom_boundary`
+testea una copia del struct — conectarlo al `sizeof(Config)` real o eliminarlo en
+la próxima iteración que toque `test/test_endpoint_limits.cpp`. Anotado en la skill
+`writing-good-tests` y en el prompt de fw-tester.
