@@ -31,11 +31,24 @@ Pines clave: `PIN_POT_OP` A0, `PIN_POT_FEED` A1, `PIN_IS_SENSE` A2, `PIN_EN` D8,
 - `embedded-safety-rules` — MISRA/ISO/memoria/Safe State, cargar antes de tocar cualquier archivo en `src/`
 - `ibt2-bts7960` — specs del driver de motor, cargar al tocar PWM/puente H/corriente
 - `motor-startup-diagnostics` — causas raiz ya investigadas de fallas de arranque (reset del micro, PWM sin autoridad, EEPROM corrupta) — revisar ANTES de re-investigar un sintoma de arranque desde cero
+- `pio-workflow` — comandos de build/test, reporte RAM/Flash, que significa "terminado"
+- `changelog-conventions` — formato y versionado de `CHANGELOG.md`
 
-## Pipeline de agentes (`.claude/agents/`)
-Para cambios no triviales en `src/`, seguir: `fw-planner` → `fw-coder` → `fw-reviewer` (veto absoluto) → `fw-tester` → `fw-documenter`. Para busquedas rapidas, `fw-explorer`. Para calibracion de sensores/actuadores, `calibrator`. No hace falta pasar por el pipeline completo para preguntas o exploracion — el pipeline es para cambios de codigo reales.
+Las skills viven en `.claude/skills/` y las comparten las tres herramientas (opencode via `opencode.jsonc`, agy via `.agents/skills.json`).
 
-Excepcion: emergencias de hardware critico (motor no gira, safe-state falla) se pueden resolver directo y documentar despues via `fw-documenter` — no bloquear un hotfix real esperando el pipeline completo.
+## Pipeline de agentes — multi-herramienta
+Para cambios no triviales en `src/`: `fw-planner` → `fw-coder` → `fw-reviewer` → **Claude aprueba** → `fw-tester` → `fw-documenter`. Para busquedas rapidas, `fw-explorer`. Para calibracion, `calibrator`. No hace falta el pipeline completo para preguntas o exploracion.
+
+Los agentes estan repartidos entre tres herramientas para bajar el gasto de tokens de Claude (contrato completo en `AGENTS.md`, protocolo de handoff en `ai/shared/PIPELINE.md`):
+- **agy / Antigravity (Gemini 3 Pro)**: `fw-planner`, `calibrator`. Defs en `.agents/agents/*/agent.md`. Invocar: `agy --add-dir "$PWD" --mode accept-edits --agent <nombre> -p "..."`.
+- **opencode**: `fw-coder`, `fw-tester`, `fw-explorer`, `fw-documenter` en DeepSeek v4; `fw-reviewer` en `anthropic/claude-opus-5` (tarifa API de Anthropic, para la auditoría de seguridad línea por línea). Defs en `.opencode/agent/*.md`. Invocar: `opencode run --format json --agent <nombre> "..."`. Matar restos (`pkill -9 -f 'opencode run'`) antes de cada run; no correr dos en paralelo.
+- **Claude Code**: aprobacion final de todo cambio en `src/` o lógica de seguridad; arbitraje si `fw-coder` y `fw-reviewer` no convergen. El veredicto de `fw-reviewer` (Gemini) es recomendacion, no veto.
+
+Los `.claude/agents/*.md` originales (Sonnet/Opus) siguen existiendo como fallback: si una herramienta externa no esta disponible, Claude corre ese rol directamente.
+
+Conocimiento compartido entre herramientas: `ai/shared/LEARNINGS.md` (append-only, lo leen y escriben todos). Ninguna de las tres comparte memoria con las otras.
+
+Excepcion: emergencias de hardware critico (motor no gira, safe-state falla) se resuelven directo y se documentan despues.
 
 ## Historial
-No hay pipeline de `opencode` en este proyecto — se migro por completo a subagentes nativos de Claude Code (`.claude/agents/`) y skills (`.claude/skills/`). `CHANGELOG.md` tiene el historial tecnico version a version.
+Antes se migro de `opencode` a subagentes nativos de Claude Code. Desde 2026-08-28 el pipeline es multi-herramienta de nuevo (opencode/DeepSeek + agy/Gemini + Claude) — decision del usuario para reducir el consumo de tokens de Claude, con Claude como gate final. `CHANGELOG.md` tiene el historial tecnico version a version.

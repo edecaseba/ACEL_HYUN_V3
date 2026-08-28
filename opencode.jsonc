@@ -1,0 +1,38 @@
+{
+  // Configuración de opencode SOLO para ACEL_HYUN_V3.
+  // Agentes: fw-coder, fw-tester, fw-explorer, fw-documenter (ver .opencode/agent/).
+  // Modelo: DeepSeek. Credencial: `opencode auth login` -> DeepSeek (guardada en
+  // ~/.local/share/opencode/auth.json). Alternativa: exportar DEEPSEEK_API_KEY
+  // y descomentar el bloque "provider" de abajo.
+  "$schema": "https://opencode.ai/config.json",
+
+  // Contexto que se inyecta en toda sesión (AGENTS.md y CLAUDE.md los toma solo).
+  "instructions": [
+    "AGENTS.md",
+    "ai/hardware_target.json",
+    "ai/shared/LEARNINGS.md",
+    "ai/shared/PIPELINE.md"
+  ],
+
+  // Skills compartidas con Claude Code y agy: una sola fuente de verdad.
+  "skills": {
+    "paths": [".claude/skills"]
+  },
+
+  // Necesario para que `opencode run` headless (sin TTY) no se cuelgue esperando
+  // confirmación al escribir dentro del repo. Los agentes ya están acotados por
+  // su propio `tools:` en .opencode/agent/*.md (p.ej. fw-explorer no escribe).
+  "permission": {
+    "edit": "allow",
+    "bash": "allow",
+    "webfetch": "allow"
+  },
+
+  // Solo si preferís la API key por variable de entorno en vez de `opencode auth login`:
+  // "provider": {
+  //   "deepseek": { "options": { "apiKey": "{env:DEEPSEEK_API_KEY}" } }
+  // },
+
+  // Modelo por defecto si se lanza opencode sin --agent en este proyecto.
+  "model": "deepseek/deepseek-v4-pro"
+}

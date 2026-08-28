@@ -1,6 +1,6 @@
 ---
 name: ibt2-bts7960
-description: Especificaciones de hardware del modulo IBT-2 (BTS7960) que maneja el motor DC del acelerador. Pinout, limite real de frecuencia PWM, dead-time, sensado de corriente, protecciones internas. Cargar solo al tocar la etapa de potencia (initMotorHardware, pwmWriteMotor, mover, overcurrent).
+description: Cargar al tocar la etapa de potencia de ACEL_HYUN_V3 (initMotorHardware, pwmWriteMotor, mover, overcurrent, dead-time, config de Timer1/PWM) o al diagnosticar un problema del puente H o del sensado de corriente. Trae pinout del IBT-2 (BTS7960), limite real de frecuencia PWM y protecciones internas.
 ---
 
 # IBT-2 (BTS7960) — referencia de hardware

@@ -1,6 +1,6 @@
 ---
 name: embedded-safety-rules
-description: Reglas MISRA C++:2008, ISO 13849-1/7637-2/13766, politica de memoria y Safe State para firmware embebido de ACEL_HYUN_V3 (Arduino Nano ATmega328P, unico target). Cargar antes de escribir, revisar o auditar cualquier codigo en src/.
+description: Cargar antes de escribir, modificar, revisar o auditar cualquier codigo en src/ de ACEL_HYUN_V3, o al evaluar si un cambio cumple MISRA C++:2008 / ISO 13849 / la politica de memoria / Safe State del proyecto (Arduino Nano ATmega328P, unico target).
 ---
 
 # Reglas de firmware — ACEL_HYUN_V3
