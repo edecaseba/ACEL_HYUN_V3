@@ -8,7 +8,7 @@ emergencia no pasan por acá (ver `AGENTS.md` §5).
 ```
 1. fw-planner   (agy · Gemini Pro)        → diseña el plan
 2. fw-coder     (opencode · DeepSeek)     → implementa el plan
-3. fw-reviewer  (opencode · Claude Opus)  → auditoría línea por línea (1ª pasada)
+3. fw-reviewer  (agy · Gemini 3 Pro)      → auditoría línea por línea (1ª pasada)
 4. Claude Code                             → APRUEBA o rechaza (gate final)
 5. fw-tester    (opencode · DeepSeek)     → tests Unity + procedimiento de HW
 6. fw-documenter(opencode · DeepSeek)     → CHANGELOG.md
@@ -46,27 +46,27 @@ la siguiente etapa**.
 Correr siempre desde la raíz del repo (`.../ACEL_HYUN_V3/ACEL_HYUN_V3`).
 
 ```
-# Planner / calibrator  (agy · Gemini Pro)
+# Planner / reviewer / calibrator  (agy · Gemini 3 Pro)
 # --add-dir "$PWD"    : que headless vea .agents/ y pueda leer el repo
 # --mode accept-edits : que headless pueda escribir su archivo de handoff
 AGY="agy --add-dir $PWD --mode accept-edits"
-$AGY --agent fw-planner -p "Plan para: <descripción>. Slug: <slug>."
-$AGY --agent calibrator -p "<consulta de calibración>"
+$AGY --agent fw-planner  -p "Plan para: <descripción>. Slug: <slug>."
+$AGY --agent fw-reviewer -p "Auditá el cambio <slug> contra su plan. Escribí el veredicto en ai/shared/handoffs/<slug>.review.md"
+$AGY --agent calibrator  -p "<consulta de calibración>"
 
-# Coder / reviewer / tester / explorer / documenter  (opencode)
+# Coder / tester / explorer / documenter  (opencode · DeepSeek)
 # Antes de cada run: pkill -9 -f 'opencode run' ; verificar que no queda ninguno.
 # NO correr dos opencode en paralelo sobre este repo (contención de lock -> cuelgue).
 OC="opencode run --format json"
 $OC --agent fw-coder     "Implementá ai/shared/handoffs/<slug>.plan.md"
-$OC --agent fw-reviewer  "Auditá el cambio <slug> contra su plan. Escribí el veredicto en ai/shared/handoffs/<slug>.review.md"
 $OC --agent fw-tester    "Tests para el cambio <slug>"
 $OC --agent fw-explorer  "¿Dónde está <cosa>?"
 $OC --agent fw-documenter "Entrada de CHANGELOG para <slug>"
 ```
 
 `agy --add-dir "$PWD" agents` / `opencode agent list` listan los agentes.
-`fw-reviewer` corre en `anthropic/claude-opus-5` (tarifa API de Anthropic); el
-resto en DeepSeek.
+No hay credencial de Anthropic: los agentes de opencode corren en DeepSeek
+(`nvidia/...` como fallback), los de agy en Gemini 3 Pro.
 
 `handoffs/` es scratch de trabajo: se puede versionar para trazabilidad o
 limpiar al mergear. No es documentación de usuario.

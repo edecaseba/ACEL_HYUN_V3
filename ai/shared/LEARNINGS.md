@@ -40,6 +40,25 @@ Claude sincroniza lo relevante con su memoria propia.
 
 <!-- Nuevas entradas debajo de esta línea -->
 
+### 2026-08-28 — Proveedores: sin Anthropic; DeepSeek se cuelga con prompts grandes
+**Herramienta/modelo:** claude
+**Contexto:** primer intento de correr el pipeline real (feature current-endpoint-limits).
+**Hallazgo:**
+- La credencial de Anthropic en opencode daba **401 "API key is invalid"**. Se
+  eliminó (`opencode auth logout anthropic`). Proveedores activos en opencode:
+  Google, OpenCode Zen, Nvidia, DeepSeek.
+- `opencode + deepseek-v4-pro` responde al instante con prompts chicos pero **se
+  cuelga indefinido con prompts grandes** (~9 KB probado). Una tarea de firmware
+  real ES un prompt grande → `fw-coder` no pudo avanzar. `nvidia/deepseek-ai/
+  deepseek-v4-pro` con prompt grande también dio error en una prueba rápida.
+**Cómo aplicarlo:**
+- `fw-reviewer` volvió a **agy/Gemini 3 Pro** (lee mucho código, headless estable).
+- `fw-coder`/`fw-tester` siguen en DeepSeek; si se cuelgan, probar Nvidia
+  (`opencode run --model nvidia/deepseek-ai/deepseek-v4-pro ...` o
+  `nvidia/meta/llama-3.3-70b-instruct`) o partir la tarea en trozos chicos.
+- Ningún agente corre en modelos Claude salvo Claude Code.
+**Ver también:** entradas de agy headless y de opencode zombis, `AGENTS.md` §4.
+
 ### 2026-08-28 — opencode headless: se cuelga si hay procesos opencode zombis
 **Herramienta/modelo:** claude
 **Contexto:** primeras corridas de `fw-coder` (opencode/DeepSeek) para el cambio

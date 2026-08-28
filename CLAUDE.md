@@ -40,9 +40,11 @@ Las skills viven en `.claude/skills/` y las comparten las tres herramientas (ope
 Para cambios no triviales en `src/`: `fw-planner` → `fw-coder` → `fw-reviewer` → **Claude aprueba** → `fw-tester` → `fw-documenter`. Para busquedas rapidas, `fw-explorer`. Para calibracion, `calibrator`. No hace falta el pipeline completo para preguntas o exploracion.
 
 Los agentes estan repartidos entre tres herramientas para bajar el gasto de tokens de Claude (contrato completo en `AGENTS.md`, protocolo de handoff en `ai/shared/PIPELINE.md`):
-- **agy / Antigravity (Gemini 3 Pro)**: `fw-planner`, `calibrator`. Defs en `.agents/agents/*/agent.md`. Invocar: `agy --add-dir "$PWD" --mode accept-edits --agent <nombre> -p "..."`.
-- **opencode**: `fw-coder`, `fw-tester`, `fw-explorer`, `fw-documenter` en DeepSeek v4; `fw-reviewer` en `anthropic/claude-opus-5` (tarifa API de Anthropic, para la auditoría de seguridad línea por línea). Defs en `.opencode/agent/*.md`. Invocar: `opencode run --format json --agent <nombre> "..."`. Matar restos (`pkill -9 -f 'opencode run'`) antes de cada run; no correr dos en paralelo.
+- **agy / Antigravity (Gemini 3 Pro)**: `fw-planner`, `fw-reviewer`, `calibrator`. Defs en `.agents/agents/*/agent.md`. Invocar: `agy --add-dir "$PWD" --mode accept-edits --agent <nombre> -p "..."`.
+- **opencode**: `fw-coder`, `fw-tester`, `fw-explorer`, `fw-documenter` en DeepSeek v4 (Nvidia `nvidia/deepseek-ai/deepseek-v4-pro` como fallback). Defs en `.opencode/agent/*.md`. Invocar: `opencode run --format json --agent <nombre> "..."`. Matar restos (`pkill -9 -f 'opencode run'`) antes de cada run; no correr dos en paralelo.
 - **Claude Code**: aprobacion final de todo cambio en `src/` o lógica de seguridad; arbitraje si `fw-coder` y `fw-reviewer` no convergen. El veredicto de `fw-reviewer` (Gemini) es recomendacion, no veto.
+
+Sin credencial de Anthropic en las herramientas externas: ningun agente corre en modelos Claude salvo Claude Code.
 
 Los `.claude/agents/*.md` originales (Sonnet/Opus) siguen existiendo como fallback: si una herramienta externa no esta disponible, Claude corre ese rol directamente.
 

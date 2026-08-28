@@ -54,12 +54,18 @@ razonamiento de arquitectura y seguridad va a Gemini Pro; Claude aprueba.
 | -------------- | -------------------------------- | ------------------------------------------------------------- |
 | `fw-planner`   | **agy** · Gemini 3 Pro              | Razonamiento arquitectónico, contexto grande, Safe-States |
 | `calibrator`   | **agy** · Gemini 3 Pro              | Matemática de sensores, razonamiento sobre hardware       |
-| `fw-reviewer`  | **opencode** · claude-opus-5        | Auditoría línea por línea de código de seguridad (1ª pasada; el gate final sigue siendo Claude Code) |
+| `fw-reviewer`  | **agy** · Gemini 3 Pro              | Auditoría línea por línea de código de seguridad (1ª pasada; el gate final sigue siendo Claude Code) |
 | `fw-coder`     | **opencode** · deepseek-v4-pro      | Generación de C/C++ embebido, barato, alta iteración      |
 | `fw-tester`    | **opencode** · deepseek-v4-pro      | Escribe tests Unity, corre `pio`                          |
 | `fw-explorer`  | **opencode** · deepseek-v4-flash    | Búsqueda rápida y barata, solo lectura                    |
 | `fw-documenter`| **opencode** · deepseek-v4-flash    | Actualización mecánica de `CHANGELOG.md`                  |
-| **Claude Code**| Sonnet/Opus                     | **Aprobación final** de todo cambio en `src/` o lógica de seguridad; arbitraje si `fw-coder` y `fw-reviewer` no convergen |
+| **Claude Code**| Sonnet/Opus                         | **Aprobación final** de todo cambio en `src/` o lógica de seguridad; arbitraje si `fw-coder` y `fw-reviewer` no convergen |
+
+Proveedores disponibles: **DeepSeek** y **Nvidia** (vía opencode), **Antigravity/
+Gemini** (vía agy). Nvidia (`nvidia/deepseek-ai/deepseek-v4-pro`,
+`nvidia/meta/llama-3.3-70b-instruct`) queda como fallback para los agentes de
+opencode si DeepSeek falla. No hay credencial de Anthropic: ningún agente corre
+en modelos Claude salvo Claude Code mismo.
 
 Ningún agente que no sea Claude cierra un cambio en `src/` por su cuenta. El
 veredicto de `fw-reviewer` es una recomendación; el gate final es Claude.
@@ -67,14 +73,14 @@ veredicto de `fw-reviewer` es una recomendación; el gate final es Claude.
 ## 5. Pipeline para cambios no triviales en `src/`
 
 ```
-fw-planner (agy)  →  fw-coder (opencode)  →  fw-reviewer (opencode/Opus)  →  Claude (aprueba)  →  fw-tester (opencode)  →  fw-documenter (opencode)
+fw-planner (agy)  →  fw-coder (opencode)  →  fw-reviewer (agy)  →  Claude (aprueba)  →  fw-tester (opencode)  →  fw-documenter (opencode)
 ```
 
 Invocación (siempre desde la raíz del repo; matar restos con `pkill -9 -f 'opencode run'` antes de lanzar, no correr dos opencode en paralelo):
-- `agy --add-dir "$PWD" --mode accept-edits --agent <fw-planner|calibrator> -p "..."`
+- `agy --add-dir "$PWD" --mode accept-edits --agent <fw-planner|fw-reviewer|calibrator> -p "..."`
   (`--add-dir` para leer el repo, `--mode accept-edits` para escribir; en la TUI
   interactiva alcanza con `agy` desde el repo y `/agents`)
-- `opencode run --format json --agent <fw-coder|fw-reviewer|fw-tester|fw-explorer|fw-documenter> "..."`
+- `opencode run --format json --agent <fw-coder|fw-tester|fw-explorer|fw-documenter> "..."`
   (`--format json` evita el cuelgue por buffering sin TTY)
 
 Para preguntas o exploración no hace falta el pipeline. Emergencias de hardware
