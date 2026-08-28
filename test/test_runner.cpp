@@ -3,6 +3,7 @@
 extern void run_pid_tests(void);
 extern void run_overcurrent_tests(void);
 extern void run_main_tests(void);
+extern void run_endpoint_limits_tests(void);
 
 int main(void) {
     UNITY_BEGIN();
@@ -10,6 +11,7 @@ int main(void) {
     run_pid_tests();
     run_overcurrent_tests();
     run_main_tests();
+    run_endpoint_limits_tests();
 
     return UNITY_END();
 }

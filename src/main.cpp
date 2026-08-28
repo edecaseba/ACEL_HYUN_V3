@@ -7,6 +7,7 @@
 #include <EEPROM.h>
 #include "overcurrent.h"
 #include "signal_loss.h"
+#include "endpoint_current.h"
 
 template<typename T>
 bool eepromPutSafe(int addr, const T& value) {
@@ -99,8 +100,15 @@ struct Config {
     float   ki;
     float   kd;
     int16_t cv;
+    int16_t iLimMax;
+    int16_t iLimMin;
 };
 static Config cfg;
+
+// Guardias de corriente direccionales para extremos de recorrido (hacia mMax y hacia mMin).
+// No se modifican en ISR, por lo que no requieren volatile.
+static EndpointGuard guardMax = { EP_NORMAL, 0 };
+static EndpointGuard guardMin = { EP_NORMAL, 0 };
 
 // Config se persiste en EEPROM desde el addr 0 (eepromGetSafe/PutSafe(0, cfg)).
 // overcurrent.h reserva su propia region desde EE_NOMINAL_ADDR: si Config crece
@@ -219,6 +227,10 @@ static void detener() {
     deadTimeUntil = 0;
     firstMovementAfterStop = true;
     rampedVel = 0;
+    guardMax.state = EP_NORMAL;
+    guardMax.brakeStartMs = 0;
+    guardMin.state = EP_NORMAL;
+    guardMin.brakeStartMs = 0;
 }
 
 #ifdef UNITY_TEST
@@ -501,10 +513,21 @@ static void tickAutoCalibracion() {
                 lastOcCheck = millis();
                 if (oc_isCalibrated() && oc_checkOverCurrent()) {
                     // Overcurrent detectado = tope mecánico
+                    uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+                    if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                        curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
+                    }
                     cfg.mMax = static_cast<int16_t>(filterFeedback.filteredValue);
                     detener();
+                    if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                        cfg.iLimMax = static_cast<int16_t>(curSense);
+                    } else {
+                        cfg.iLimMax = 0;
+                        Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MAX, envolvente desactivada para ese extremo"));
+                    }
                     Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
-                    Serial.println(F(" guardado (tope ACELERACION por overcurrent)."));
+                    Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
+                    Serial.println(F(") guardado (tope ACELERACION por overcurrent)."));
                     calState = CalState::AUTO_MOVE_TO_MIN;
                     autoStepStartMs = millis();
                     Serial.println(F("Paso 5/5: Buscando tope DESACELERACION (overcurrent)..."));
@@ -528,10 +551,21 @@ static void tickAutoCalibracion() {
             if (millis() - lastOcCheck >= 50) {
                 lastOcCheck = millis();
                 if (oc_isCalibrated() && oc_checkOverCurrent()) {
+                    uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+                    if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                        curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
+                    }
                     cfg.mMin = static_cast<int16_t>(filterFeedback.filteredValue);
                     detener();
+                    if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                        cfg.iLimMin = static_cast<int16_t>(curSense);
+                    } else {
+                        cfg.iLimMin = 0;
+                        Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MIN, envolvente desactivada para ese extremo"));
+                    }
                     Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
-                    Serial.println(F(" guardado (tope DESACELERACION por overcurrent)."));
+                    Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
+                    Serial.println(F(") guardado (tope DESACELERACION por overcurrent)."));
                     calState = CalState::AUTO_SAVE;
                 }
             }
@@ -723,10 +757,21 @@ static void procesarComandoCal() {
 
     if (strcmp(cmdBuffer, "SETMAX") == 0) {
         if (calState == CalState::LIMIT_ACCEL) {
+            uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+            if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
+            }
             cfg.mMax = static_cast<int16_t>(filterFeedback.filteredValue);
             detener();
+            if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                cfg.iLimMax = static_cast<int16_t>(curSense);
+            } else {
+                cfg.iLimMax = 0;
+                Serial.println(F("ADVERTENCIA: corriente no valida en SETMAX, envolvente de corriente desactivada para ese extremo"));
+            }
             Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
-            Serial.println(F(" guardado (tope ACELERACION)."));
+            Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
+            Serial.println(F(") guardado (tope ACELERACION)."));
             calState = CalState::LIMIT_DECEL;
             if (cfg.accelIsFwd) {
                 Serial.println(F("Paso 5/6: Use MOVEREV para ir al tope de DESACELERACION."));
@@ -742,10 +787,21 @@ static void procesarComandoCal() {
 
     if (strcmp(cmdBuffer, "SETMIN") == 0) {
         if (calState == CalState::LIMIT_DECEL) {
+            uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+            if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
+            }
             cfg.mMin = static_cast<int16_t>(filterFeedback.filteredValue);
             detener();
+            if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                cfg.iLimMin = static_cast<int16_t>(curSense);
+            } else {
+                cfg.iLimMin = 0;
+                Serial.println(F("ADVERTENCIA: corriente no valida en SETMIN, envolvente de corriente desactivada para ese extremo"));
+            }
             Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
-            Serial.println(F(" guardado (tope DESACELERACION)."));
+            Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
+            Serial.println(F(") guardado (tope DESACELERACION)."));
             calState = CalState::SAVE_PROMPT;
             Serial.println(F("Paso 6/6: Envie SAVE para guardar en EEPROM"));
             Serial.println(F("         o TUNE para auto-ajustar PID primero."));
@@ -1090,17 +1146,54 @@ static void tickOperation() {
         bool enLimiteMecanico = false;
 
         if (!inDeadZone(error)) {
-            if (direccionHaciaMax && (rFe >= cfg.mMax)) {
+            // Evaluacion de envolvente de corriente en extremos (Prioridad 1)
+            uint16_t curVal = static_cast<uint16_t>(filterCurrent.filteredValue);
+            uint16_t thMax  = endpointTripThreshold(cfg.iLimMax);
+            uint16_t thMin  = endpointTripThreshold(cfg.iLimMin);
+
+            EndpointAction actMax = endpointGuardStep(guardMax, curVal, thMax, direccionHaciaMax, nowMs);
+            EndpointAction actMin = endpointGuardStep(guardMin, curVal, thMin, !direccionHaciaMax, nowMs);
+
+            if (actMax == EP_SAFE_STATE || actMin == EP_SAFE_STATE) {
+                safeState();
+                Serial.println(F("CRITICAL: LIMITE CORRIENTE ENDPOINT PERSISTENTE (>200ms). SafeState activado."));
+                return;
+            }
+
+            bool bloqueadoPorCorriente = false;
+            if (direccionHaciaMax && (actMax == EP_CUT_PWM_HOLD)) {
                 detener();
                 integralAccumulator = 0.0f;
                 errorAnterior = 0;
-                enLimiteMecanico = true;
-            } else if (!direccionHaciaMax && (rFe <= cfg.mMin)) {
+                bloqueadoPorCorriente = true;
+            } else if (!direccionHaciaMax && (actMin == EP_CUT_PWM_HOLD)) {
                 detener();
                 integralAccumulator = 0.0f;
                 errorAnterior = 0;
+                bloqueadoPorCorriente = true;
+            }
+
+            // Evaluacion de limites de posicion por software (Prioridad 2)
+            if (!bloqueadoPorCorriente) {
+                if (direccionHaciaMax && (rFe >= cfg.mMax)) {
+                    detener();
+                    integralAccumulator = 0.0f;
+                    errorAnterior = 0;
+                    enLimiteMecanico = true;
+                } else if (!direccionHaciaMax && (rFe <= cfg.mMin)) {
+                    detener();
+                    integralAccumulator = 0.0f;
+                    errorAnterior = 0;
+                    enLimiteMecanico = true;
+                }
+            } else {
                 enLimiteMecanico = true;
             }
+        } else {
+            // En zona muerta: actualizar guardias indicando no avance
+            uint16_t curVal = static_cast<uint16_t>(filterCurrent.filteredValue);
+            endpointGuardStep(guardMax, curVal, endpointTripThreshold(cfg.iLimMax), false, nowMs);
+            endpointGuardStep(guardMin, curVal, endpointTripThreshold(cfg.iLimMin), false, nowMs);
         }
 
         if (!enLimiteMecanico) {
@@ -1147,6 +1240,10 @@ static void resetFault() {
     asentado = false;
     pedalOutOfRangeSince = 0;
     feedbackOutOfRangeSince = 0;
+    guardMax.state = EP_NORMAL;
+    guardMax.brakeStartMs = 0;
+    guardMin.state = EP_NORMAL;
+    guardMin.brakeStartMs = 0;
     digitalWrite(PIN_EN, HIGH);
     Serial.println(F("Fallo reseteado. Sistema listo."));
 }
@@ -1198,6 +1295,13 @@ static void procesarComando() {
         Serial.print(F(" pMax="));       Serial.print(cfg.pMax);
         Serial.print(F(" mMin="));       Serial.print(cfg.mMin);
         Serial.print(F(" mMax="));       Serial.println(cfg.mMax);
+        Serial.print(F("iLimMax="));     Serial.print(cfg.iLimMax);
+        Serial.print(F(" (th="));        Serial.print(endpointTripThreshold(cfg.iLimMax));
+        Serial.print(F(" grd="));        Serial.print(static_cast<uint8_t>(guardMax.state));
+        Serial.print(F(") iLimMin="));   Serial.print(cfg.iLimMin);
+        Serial.print(F(" (th="));        Serial.print(endpointTripThreshold(cfg.iLimMin));
+        Serial.print(F(" grd="));        Serial.print(static_cast<uint8_t>(guardMin.state));
+        Serial.println(F(")"));
         Serial.print(F("rampedVel="));   Serial.print(rampedVel);
         Serial.print(F(" TCCR1A=0x"));   Serial.print(TCCR1A, HEX);
         Serial.print(F(" TCCR1B=0x"));   Serial.print(TCCR1B, HEX);
@@ -1345,8 +1449,16 @@ void setup() {
         cfg.kp = DEFAULT_KP;
         cfg.ki = DEFAULT_KI;
         cfg.kd = DEFAULT_KD;
+        cfg.iLimMax = 0;
+        cfg.iLimMin = 0;
         iniciarCalibracion();
     } else {
+        if (cfg.iLimMax <= 0 || cfg.iLimMax > 1023) {
+            cfg.iLimMax = 0;
+        }
+        if (cfg.iLimMin <= 0 || cfg.iLimMin > 1023) {
+            cfg.iLimMin = 0;
+        }
         Serial.println(F("Sistema listo. Comandos: CAL RST TUNE"));
         sysMode = SystemMode::OPERATION;
     }
