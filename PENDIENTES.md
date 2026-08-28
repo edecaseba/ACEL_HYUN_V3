@@ -1,11 +1,24 @@
 # PENDIENTES — ACEL_HYUN_V3
 
-**Última actualización:** 2026-08-27
-**Estado del repo:** commiteado y pusheado a `origin/main`. Working tree limpio.
+**Última actualización:** 2026-08-28
+**Estado del repo:** rama `chore/multi-tool-agent-pipeline` pusheada a `origin` (NO mergeada a `main` — esperando validación en banco de v2.0.27). Working tree limpio.
 
 ---
 
-## ✅ Hecho esta sesión (2026-08-27) — v2.0.26
+## ✅ Hecho 2026-08-28 — v2.0.27 + pipeline multi-herramienta
+
+### 1. Pipeline de agentes multi-herramienta (para bajar el gasto de tokens de Claude)
+Reparto de los agentes entre **agy/Gemini 3 Pro** (`fw-planner`, `fw-reviewer`, `calibrator`), **opencode/DeepSeek** (`fw-coder`, `fw-tester`, `fw-explorer`, `fw-documenter`; Nvidia como fallback) y **Claude Code** (gate final). Contrato en `AGENTS.md`, protocolo en `ai/shared/PIPELINE.md`, conocimiento compartido en `ai/shared/LEARNINGS.md`. Se adoptaron 5 disciplinas de Superpowers (`AGENTS.md §8`; análisis en `ai/shared/research-superpowers.md`). Commits `6e8be24`, `19e117e`.
+**Gotcha clave:** opencode + DeepSeek se cuelga con prompts grandes → `fw-coder` real no funciona con DeepSeek; se usa agy/Gemini de fallback. Detalle completo en `ai/shared/LEARNINGS.md`.
+
+### 2. Feature: envolvente de corriente por endpoint (v2.0.27, commit `4647b69`)
+`SETMAX`/`SETMIN`/`ACAL` registran la corriente A2 contra el tope (`cfg.iLimMax`/`iLimMin`). En operación: freno suave al 88 % del stall calibrado, escala a Safe State si persiste > 200 ms. `mMin`/`mMax` intactos. Lógica pura en `src/endpoint_current.h` (15 tests). `pio run` limpio (RAM 30.3 %, Flash 70.2 %), `pio test` 64/64. Implementó agy/Gemini, gate + fix + verificación Claude. Handoffs en `ai/shared/handoffs/current-endpoint-limits.{plan,impl,review,hwtest}.md`.
+
+**⏳ FALTA: validar en banco** — procedimiento completo en `ai/shared/handoffs/current-endpoint-limits.hwtest.md` (captura de `iLim*` en calibración, freno suave forzando resistencia mecánica, escalado a fault > 200 ms, `RST`, precedencia del stall global ≥ 950, migración de EEPROM `v2.0.26` sin recalibrar). Recién con eso OK → merge a `main`.
+
+---
+
+## ✅ Hecho sesión 2026-08-27 — v2.0.26
 
 ### 1. Fix crítico: overflow de 16 bits en `pwmWriteMotor()` (el motor no arrancaba)
 

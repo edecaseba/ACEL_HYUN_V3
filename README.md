@@ -2,7 +2,7 @@
 
 Controlador electrónico de acelerador para excavadora Hyundai R250 LC7 con puente H IBT-2 (BTS7960), control PID en lazo cerrado y cumplimiento de normativas de seguridad industrial ISO 13849, ISO 7637-2 e ISO 13766.
 
-**Versión actual: v2.0.26 (2026-08-27)** — bring-up en hardware real sin cerrar, ver `PENDIENTES.md`
+**Versión actual: v2.0.27 (2026-08-28)** — envolvente de corriente por endpoint (sin validar en banco); bring-up de v2.0.26 sigue sin cerrar. Ver `CHANGELOG.md` y `PENDIENTES.md`.
 
 ---
 
@@ -92,6 +92,13 @@ ACEL_HYUN_V3/
 - ✅ **Boot Security**: Pines de potencia configurados antes de activar enable
 - ✅ **Zero Dynamic RAM**: Sin fragmentación de memoria en runtime
 
+## Novedades v2.0.27 (2026-08-28)
+
+### Envolvente de corriente por endpoint (tope de seguridad secundario)
+`SETMAX` / `SETMIN` (y `ACAL`) ahora también registran el sensor de corriente del IBT contra el tope mecánico (`cfg.iLimMax` / `cfg.iLimMin`). Durante `OPERATION`, al ir hacia un extremo, si la corriente filtrada supera el **88 %** de ese valor: el firmware corta el PWM hacia ese extremo manteniendo el puente H habilitado y **sin** entrar en fault (Etapa 1, freno suave); si la sobrecorriente persiste **más de 200 ms**, escala a Safe State (`RST` para rearmar). Precedencia: stall global (≥ 950 ADC, corte instantáneo) → envolvente de corriente → límites de posición `mMin`/`mMax`. **`mMin`/`mMax` nunca se reescriben** — la corriente es un respaldo, no un reemplazo del límite del potenciómetro de feedback. Lógica pura en `src/endpoint_current.h` (15 tests). Si el sensor no da una lectura plausible al calibrar, ese extremo opera sin envolvente (fallback = comportamiento previo). El comando `DBG` reporta `iLimMax`/`iLimMin`, el umbral y el estado de cada guarda. **Sin validar en hardware real** — procedimiento de banco en `ai/shared/handoffs/current-endpoint-limits.hwtest.md`.
+
+Primer cambio implementado por el pipeline multi-herramienta de agentes (plan e implementación por agy/Gemini 3 Pro, revisión y verificación por Claude Code). Ver `AGENTS.md` y `ai/shared/PIPELINE.md`.
+
 ## Novedades v2.0.26 (2026-08-27)
 
 ### Fix crítico: overflow de 16 bits en `pwmWriteMotor()`
@@ -126,7 +133,7 @@ Comando `ACAL`: calibra el pedal igual que `CAL` pero busca los topes mecánicos
 | `FWD` / `REV` / `STOP` | Probar dirección motor (paso 3/6 de `CAL`) |
 | `DIR FWD ACEL` / `DIR REV ACEL` | Configurar dirección de aceleración |
 | `MOVEFWD` / `MOVEREV` | Mover a tope de aceleración/desaceleración |
-| `SETMAX` / `SETMIN` | Guardar límites de feedback |
+| `SETMAX` / `SETMIN` | Guardar límite de feedback + corriente de stall del extremo (`iLimMax`/`iLimMin`) |
 | `SAVE` | Guardar calibración en EEPROM |
 | `TUNE` | Auto-tuning PID por relay (Åström-Hägglund) |
 | `SAVEPID` | Guardar PID de `TUNE` sin validar |
@@ -155,11 +162,11 @@ pio test -e native
 pio run -e nanoatmega328 -t upload
 ```
 
-## Métricas v2.0.26
+## Métricas v2.0.27
 
-- **RAM**: 29.6% (606/2048 bytes)
-- **Flash**: 63.9% (19628/30720 bytes) — incluye el comando `DBG` temporal
-- **Tests**: 49/49 PASS (+3 de `scaleDutyToTop`)
+- **RAM**: 30.3% (620/2048 bytes)
+- **Flash**: 70.2% (21556/30720 bytes) — incluye el comando `DBG` (temporal) y la envolvente de corriente
+- **Tests**: 64/64 PASS (+15 de `endpoint_current.h`)
 
 ## Horas de Desarrollo
 

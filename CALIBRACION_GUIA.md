@@ -179,11 +179,18 @@ SETMAX
 
 Respuesta:
 ```
-mMax = XXX guardado (tope ACELERACION).
+mMax = XXX (iLimMax = YYY) guardado (tope ACELERACION).
 Paso 5/6: Use MOVEREV para ir al tope de DESACELERACION.
 Cuando llegue, envie SETMIN
 ```
 (o `MOVEFWD` según tu configuración)
+
+`iLimMax` es la corriente del sensor (A2) medida contra el tope en ese instante —
+se usa como envolvente de seguridad secundaria en operación (ver sección 10).
+Debe quedar en el rango 300–1022; si sale `iLimMax = 0` + `ADVERTENCIA: corriente
+no valida...`, el actuador no estaba empujando el tope o el sensor A2 lee mal:
+ese extremo va a operar solo con el límite de posición. Re-hacé el `SETMAX`
+manteniendo el actuador apoyado contra el tope.
 
 ---
 
@@ -208,10 +215,11 @@ SETMIN
 
 Respuesta:
 ```
-mMin = XXX guardado (tope DESACELERACION).
+mMin = XXX (iLimMin = YYY) guardado (tope DESACELERACION).
 Paso 6/6: Envie SAVE para guardar en EEPROM
          o TUNE para auto-ajustar PID primero.
 ```
+(mismo criterio que `iLimMax` — ver el paso anterior y la sección 10)
 
 ---
 
@@ -430,8 +438,30 @@ Para reportar problemas, captura la salida completa del monitor serie desde `CAL
   - Overcurrent (sensor A2)
   - Stall (corriente > 950 ADC)
   - Pérdida de señal pedal/feedback (lectura fuera del rango calibrado por >50ms — ver sección 8)
+  - **Límite de corriente por endpoint persistente > 200 ms** (ver abajo)
+
+### Envolvente de corriente por endpoint (v2.0.27)
+
+Al calibrar, `SETMAX` / `SETMIN` (y `ACAL`) guardan además la corriente del sensor
+A2 medida contra cada tope (`iLimMax` / `iLimMin`). En operación, cuando el
+actuador va hacia un extremo y la corriente filtrada supera el **88 %** de ese
+valor:
+
+1. **Freno suave**: el firmware corta el PWM hacia ese extremo, mantiene el puente
+   H habilitado y **no** entra en fault. El actuador responde de inmediato si se
+   comanda hacia el lado opuesto.
+2. **Si la sobrecorriente persiste más de 200 ms** → Safe State (`EN=LOW`, PWM=0,
+   `isFaulted`), mensaje `CRITICAL: LIMITE CORRIENTE ENDPOINT PERSISTENTE`.
+   Rearmar con `RST`.
+
+Es un respaldo **secundario**: los límites de posición `mMin`/`mMax` y el stall
+global (≥ 950 ADC) siguen mandando y **nunca** se reescriben. Si al calibrar el
+sensor no da una lectura plausible (fuera de 300–1022, o cerca del reposo), ese
+extremo queda **sin** envolvente de corriente y opera igual que antes de v2.0.27.
+El comando `DBG` muestra `iLimMax`/`iLimMin`, el umbral (`th=`) y el estado de
+cada guarda (`grd=`: 0 normal, 1 freno suave, 2 fault).
 
 ---
 
-**Versión documento:** v2.0.25+ (2026-08-17)
+**Versión documento:** v2.0.27 (2026-08-28)
 **Firmware compatible:** ACEL_HYUN_V3 v2.0.25+
