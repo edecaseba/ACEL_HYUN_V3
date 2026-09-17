@@ -68,3 +68,48 @@ código al binario AVR todavía.
 ### Pendiente (Tareas 2 y 3, no incluidas en este commit)
 Integración en `tickOperation()` y `tickCalibration()` de `src/main.cpp` —
 sección 5 y 6 del plan. No se tocó `src/main.cpp` en esta tanda.
+
+## Tarea 2 y 3: Integración en `main.cpp`
+
+Implementadas directamente por Claude Code (mismo motivo que Tarea 1: el
+usuario pidió avanzar directo por apuro de tiempo — "segui vos con tareas 2
+y 3"). Código transcripto verbatim de las secciones 5 y 6 del plan, sin
+desviaciones de diseño.
+
+- **Tarea 2** (`tickOperation()`): justo antes del `mover(pidOut.vel, ...)`
+  existente, se calcula `calculatePredictiveBraking(rFe, limitPos,
+  direccionHaciaMax, pidOut.vel, isCalibration=false)`. Si da 0 → `detener()`
+  (sin resetear `integralAccumulator`/`errorAnterior`, es clamp de salida, no
+  transición a "límite mecánico" — esa la sigue manejando exclusivamente el
+  bloque `enLimiteMecanico` de más arriba, sin tocar). El corte abrupto duro
+  por posición y la envolvente de corriente por endpoint quedan intactos.
+- **Tarea 3** (`tickCalibration()`, auto-avance de rampa del jog manual): se
+  saca la condición `rampedVel < VEL_TEST` (ya no aplica con `targetVel`
+  variable) y se calcula `targetVel` vía `calculatePredictiveBraking(...,
+  isCalibration=true)` solo si `cfg.cv == MAGIC_NUMBER` (ya hay una
+  calibración previa válida); si no, se mueve a `VEL_TEST` sin clamp, igual
+  que antes. `detectarTopeSinFault()` (auto-stop por sobrecorriente, evaluado
+  antes en el mismo bloque) no se toca.
+
+### Verificación
+
+`pio run -e nanoatmega328`:
+```
+RAM:   [===       ]  30.9% (used 633 bytes from 2048 bytes)
+Flash: [=======   ]  72.6% (used 22318 bytes from 30720 bytes)
+========================= [SUCCESS] Took 0.63 seconds =========================
+```
+Flash +240 B respecto a Tarea 1 (22078→22318), dentro del rango estimado en
+el plan (+150 a +300 B). RAM sin cambios (sin estado estático nuevo).
+
+`pio test -e native`: 78/78 PASS (sin tests nuevos en esta tanda — `main.cpp`
+no es lógica pura, se valida con build+`-Werror` limpio; pendiente de banco
+real, ver sección 9 del plan).
+
+### Pendiente
+- `fw-reviewer` (agy/Gemini) — auditoría línea por línea antes del gate final
+  de Claude, según protocolo normal del pipeline (no se saltea pese al apuro).
+- Validación en banco real: jog manual en REV frena visible antes de
+  `cfg.mMin` sin cruzar el punto muerto del pote; en `OPERATION`, soltar el
+  pedal de golpe no dispara `CRITICAL: PERDIDA DE SEÑAL FEEDBACK`; el ralentí
+  resultante en `cfg.mMin` da 900 RPM (invariante de la sección 2 del plan).

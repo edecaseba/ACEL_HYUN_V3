@@ -8,6 +8,7 @@
 #include "overcurrent.h"
 #include "signal_loss.h"
 #include "endpoint_current.h"
+#include "predictive_braking.h"
 
 template<typename T>
 bool eepromPutSafe(int addr, const T& value) {
@@ -704,9 +705,23 @@ static void tickCalibration() {
         }
 
         uint32_t nowTest = millis();
-        if (rampedVel < VEL_TEST && (nowTest - lastTestRampMs) >= TEST_RAMP_STEP_INTERVAL_MS) {
+        if ((nowTest - lastTestRampMs) >= TEST_RAMP_STEP_INTERVAL_MS) {
             lastTestRampMs = nowTest;
-            mover(VEL_TEST, testMoveAcelera);
+            // Frenado anticipado (creep, nunca a 0) si ya hay una calibracion
+            // previa valida: evita que el jog manual cruce cfg.mMin/mMax por
+            // inercia antes de que el operador llegue a mandar SETMIN/SETMAX.
+            // Sin calibracion previa (primera vez), se mueve a VEL_TEST sin
+            // clamp, igual que antes. targetVel puede subir o bajar de un
+            // intervalo a otro; aplicarRampa() (dentro de mover()) ya maneja
+            // ambos casos: sube de a PWM_RAMP_STEP, baja instantaneo.
+            uint8_t targetVel = VEL_TEST;
+            if (cfg.cv == MAGIC_NUMBER) {
+                int16_t limitPos = testMoveAcelera ? cfg.mMax : cfg.mMin;
+                int16_t posActual = static_cast<int16_t>(filterFeedback.filteredValue);
+                targetVel = calculatePredictiveBraking(posActual, limitPos, testMoveAcelera,
+                                                         VEL_TEST, /*isCalibration=*/true);
+            }
+            mover(targetVel, testMoveAcelera);
         }
         if ((nowTest - lastTestTelemetryMs) >= TEST_TELEMETRY_INTERVAL_MS) {
             lastTestTelemetryMs = nowTest;
@@ -1334,7 +1349,20 @@ static void tickOperation() {
             if (pidOut.deberiaDetener) {
                 detener();
             } else {
-                mover(pidOut.vel, direccionHaciaMax);
+                // Frenado anticipado: reduce el PWM del PID a medida que rFe se
+                // acerca a cfg.mMax/cfg.mMin, para que el actuador se asiente en
+                // el limite sin cruzarlo por inercia (no hay finales de carrera
+                // fisicos, ver signal_loss.h). El corte abrupto duro de mas arriba
+                // (rFe >= cfg.mMax / rFe <= cfg.mMin) queda intacto como respaldo;
+                // esto es una capa adicional que actua antes de que haga falta.
+                int16_t limitPos = direccionHaciaMax ? cfg.mMax : cfg.mMin;
+                uint8_t vFrenado = calculatePredictiveBraking(rFe, limitPos, direccionHaciaMax,
+                                                                pidOut.vel, /*isCalibration=*/false);
+                if (vFrenado == 0) {
+                    detener();
+                } else {
+                    mover(vFrenado, direccionHaciaMax);
+                }
             }
         }
     }
