@@ -97,3 +97,53 @@ planner/reviewer pueden escribir su propio `ai/shared/handoffs/<slug>.*.md`.
 Igual: al capturar stdout de agy NO pasarlo por `tail`/`head` (redirigir todo a
 un archivo `> raw 2>&1`).
 **Ver también:** `ai/shared/PIPELINE.md`, `AGENTS.md` §5.
+
+### 2026-09-16 — no asumir que un chequeo de seguridad es redundante sin auditar sus efectos secundarios
+**Herramienta/modelo:** claude
+**Contexto:** banco en vivo con cliente presente (R250 LC7). `monitorStallCurrent()`
+(corte duro por sobrecorriente, `STALL DETECTADO`, requiere `RST`) parecía redundante
+durante `CALIBRATION` porque `detectarTopeSinFault()` + `oc_checkOverCurrent()` ya
+cubrían el tope mecánico ahí, en capas. Se deshabilitó `monitorStallCurrent()` en
+`CALIBRATION` para dejar de necesitar `RST` entre cada movimiento de test.
+**Hallazgo:** `filterCurrent.update()` **solo** se llamaba desde dentro de
+`monitorStallCurrent()` — ninguna otra función lo actualizaba. Al deshabilitar esa
+función "redundante", `filterCurrent` dejó de actualizarse durante toda la
+calibración: `AUTO_MOVE_TO_MAX`/`MIN` (captura de `iLimMax`/`iLimMin`) y el jog manual
+quedaron sin ningún freno automático real al llegar al tope mecánico (`I_raw` crudo
+mostraba actividad real, `filtCurrent` quedaba congelado en el valor de antes). Se
+detectó y revirtió en banco, con el cliente esperando, antes de causar daño.
+**Cómo aplicarlo:** antes de deshabilitar o acotar por modo cualquier función que
+toque estado compartido (filtros, acumuladores, timers globales), grep de **todos**
+los call sites de ese estado compartido, no solo de la función que se quiere tocar.
+Un chequeo de seguridad "redundante" puede ser, en la práctica, la única fuente real
+de una variable que otro código asume actualizada. Ver `CHANGELOG.md` v2.0.28,
+entrada "Intento revertido" del 2026-09-16.
+**Ver también:** `embedded-safety-rules`, `CHANGELOG.md` v2.0.28.
+
+### 2026-09-16 — potenciómetro de feedback montado a caballo de su punto muerto: parece bug de firmware, es mecánico
+**Herramienta/modelo:** claude
+**Contexto:** sesión de banco larga (R250 LC7), `checkSignalLoss()` cortaba
+`PERDIDA DE SEÑAL FEEDBACK` en <50ms apenas el PID arrancaba a mover el actuador
+desde ralentí hacia aceleración, siempre en la misma transición, de forma
+reproducible. Se investigó como bug de firmware durante horas: selección de
+dirección (`direccionHaciaMax`/`usarR_PWM`), mismatch de pines/registros
+(`OCR1A`/`OCR1B` agregados a telemetría y confirmados correctos), ruido EMI
+(mediana de 3 lecturas agregada), riel de 5V compartido (descartado porque A0/pedal
+no mostraba el mismo síntoma) — todo descartado con evidencia de log/registro real,
+ninguno era la causa.
+**Hallazgo:** la causa la aportó el cliente, no el código: el potenciómetro de
+feedback, solidario al eje del motor, tiene rango eléctrico útil de ~1,5V (ralentí)
+a ~4V (máximo), pero el eje gira más de lo que el pote cubre eléctricamente — al
+cruzar de ralentí a aceleración el wiper pasa por el hueco/discontinuidad del pote
+y la lectura se desploma hacia 0V antes de reaparecer en 4V. Confirmado con la
+conversión a ADC (10 bits, ref 5V): 1,5V≈307, 4V≈818, coincide casi exacto con
+`mMin`/`mMax` capturados en cada sesión de calibración del día (319-321/809-827).
+**Cómo aplicarlo:** cuando una lectura cruda de un sensor potenciométrico se
+desploma de forma repetible y proporcional (no errática como ruido EMI) justo en
+una transición de movimiento predecible, sospechar montaje mecánico del sensor
+(rango eléctrico vs. rango mecánico real del eje) antes de seguir buscando en
+firmware — especialmente si los valores de corte coinciden con una conversión
+V→ADC redonda. Ningún firmware puede distinguir con seguridad "cruce del punto
+muerto del pote" de "cable cortado"; no es un caso para aflojar
+`SIGNAL_LOSS_MARGIN_ADC`/`SIGNAL_LOSS_TIMEOUT_MS`.
+**Ver también:** `PENDIENTES.md` (sección "OPERATION no confiable..."), `CHANGELOG.md` v2.0.28.

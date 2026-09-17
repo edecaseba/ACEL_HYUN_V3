@@ -18,6 +18,9 @@ static const uint16_t OC_SAMPLE_INTERVAL_US = 2000;
 static uint16_t g_nominal = 0;
 static uint16_t g_sigma   = 0;
 
+static bool     ocOverActive  = false;
+static uint32_t ocOverStartMs = 0;
+
 void oc_loadCalibration()
 {
     uint16_t n = static_cast<uint16_t>(EEPROM.read(EE_NOMINAL_ADDR)) |
@@ -107,17 +110,29 @@ bool oc_checkOverCurrent()
     uint16_t raw = static_cast<uint16_t>(analogRead(OC_PIN));
     uint16_t threshold = g_nominal + (OC_K_SIGMA * g_sigma);
     if (threshold < OC_MIN_THRESHOLD) threshold = OC_MIN_THRESHOLD;
-    if (raw > threshold) {
-        safeState();
-        static uint32_t lastMsg = 0;
-        if (millis() - lastMsg > 200) {
-            Serial.print(F("[OC] Over-current! raw=")); Serial.print(raw);
-            Serial.print(F(" thr=")); Serial.println(threshold);
-            lastMsg = millis();
-        }
-        return true;
+
+    if (raw <= threshold) {
+        ocOverActive = false;
+        return false;
     }
-    return false;
+
+    uint32_t now = millis();
+    if (!ocOverActive) {
+        ocOverActive = true;
+        ocOverStartMs = now;
+    }
+    if ((now - ocOverStartMs) < OC_TRIP_PERSIST_MS) {
+        return false;
+    }
+
+    safeState();
+    static uint32_t lastMsg = 0;
+    if (millis() - lastMsg > 200) {
+        Serial.print(F("[OC] Over-current! raw=")); Serial.print(raw);
+        Serial.print(F(" thr=")); Serial.println(threshold);
+        lastMsg = millis();
+    }
+    return true;
 }
 
 uint16_t oc_getNominal() { return g_nominal; }

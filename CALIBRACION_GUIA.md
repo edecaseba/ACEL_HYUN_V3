@@ -440,12 +440,21 @@ Para reportar problemas, captura la salida completa del monitor serie desde `CAL
   - Pérdida de señal pedal/feedback (lectura fuera del rango calibrado por >50ms — ver sección 8)
   - **Límite de corriente por endpoint persistente > 200 ms** (ver abajo)
 
-### Envolvente de corriente por endpoint (v2.0.27)
+### Envolvente de corriente por endpoint (v2.0.27, alcance corregido en v2.0.28)
 
-Al calibrar, `SETMAX` / `SETMIN` (y `ACAL`) guardan además la corriente del sensor
-A2 medida contra cada tope (`iLimMax` / `iLimMin`). En operación, cuando el
-actuador va hacia un extremo y la corriente filtrada supera el **88 %** de ese
-valor:
+Solo `ACAL` calibra esta envolvente — guarda la corriente del sensor A2 en el
+instante en que detecta un stall real contra el tope (`iLimMax` / `iLimMin`).
+**`SETMAX` / `SETMIN` (calibración manual) ya no la calibran** (desde v2.0.28):
+grabar la corriente en el momento arbitrario en que el usuario manda el comando
+no garantiza que el actuador esté realmente contra el tope, y en banco real esto
+grabó corriente de operación normal como si fuera stall — la envolvente cortaba
+sin sobrecorriente real y bloqueaba la calibración manual. Calibrando a mano,
+ese extremo queda sin envolvente de corriente (protegido igual por el stall
+global y los límites `mMin`/`mMax`). Si necesitás la envolvente activa, calibrá
+con `ACAL`.
+
+En operación, cuando el actuador va hacia un extremo con envolvente calibrada y
+la corriente filtrada supera el **88 %** del valor de `ACAL`:
 
 1. **Freno suave**: el firmware corta el PWM hacia ese extremo, mantiene el puente
    H habilitado y **no** entra en fault. El actuador responde de inmediato si se
@@ -463,5 +472,5 @@ cada guarda (`grd=`: 0 normal, 1 freno suave, 2 fault).
 
 ---
 
-**Versión documento:** v2.0.27 (2026-08-28)
+**Versión documento:** v2.0.28 (2026-09-10)
 **Firmware compatible:** ACEL_HYUN_V3 v2.0.25+

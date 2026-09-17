@@ -23,6 +23,15 @@ constexpr uint16_t EE_NOMINAL_ADDR  = EE_CONFIG_RESERVED_BYTES;
 constexpr uint16_t EE_SIGMA_ADDR    = EE_CONFIG_RESERVED_BYTES + 2;
 constexpr uint16_t OC_MIN_THRESHOLD = 950;
 
+// Corriente por encima del umbral debe persistir sin interrupcion este tiempo
+// antes de disparar Safe State. oc_checkOverCurrent() lee una sola muestra ADC
+// cruda cada 5ms (ver loop() en main.cpp); un pico real de arranque (breakaway
+// de friccion estatica / inrush inductivo al cambiar de duty) dura unos pocos
+// ms y no debe confundirse con un stall sostenido contra el tope mecanico, que
+// mantiene la corriente alta mientras dure el PWM aplicado. 30ms = 6 muestras
+// consecutivas; sigue siendo casi instantaneo para una falla real.
+constexpr uint16_t OC_TRIP_PERSIST_MS = 30;
+
 void oc_loadCalibration();
 void oc_saveCalibration(uint16_t nominal, uint16_t sigma);
 void oc_calibrate();

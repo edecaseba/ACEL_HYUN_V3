@@ -88,6 +88,12 @@ constexpr float ALPHA_CURRENT  = 0.85f;
 
 static EMAFilter filterPedal    = { ALPHA_PEDAL, 0.0f };
 static EMAFilter filterFeedback = { ALPHA_FEEDBACK, 0.0f };
+
+// Diagnostico temporal: crudo de A1 tal cual lo ve checkSignalLoss() (sin pasar
+// por filterFeedback), para poder ver en la telemetria de operacion si un corte
+// de señal es ruido electrico real en la muestra cruda o una posicion filtrada
+// que efectivamente se fue de rango. Sacar junto con DBG al cerrar la puesta a punto.
+static uint16_t lastRawFeedback = 0;
 static EMAFilter filterCurrent  = { ALPHA_CURRENT, 0.0f };
 
 struct Config {
@@ -197,6 +203,44 @@ static uint32_t lastPidTime        = 0;
 static uint32_t lastStallCheck = 0;
 constexpr uint16_t STALL_CHECK_INTERVAL_MS = 50;
 
+// Auto-avance de rampa en movimientos de test de calibracion (DIR_TEST /
+// LIMIT_ACCEL / LIMIT_DECEL): un solo FWD/REV/MOVEFWD/MOVEREV deja la
+// direccion "enganchada" y tickCalibration() vuelve a llamar mover() cada
+// TEST_RAMP_STEP_INTERVAL_MS hasta alcanzar VEL_TEST, sin requerir reenviar
+// el comando. Mismo paso de rampa (PWM_RAMP_STEP=25) que el flujo manual
+// previo, solo que el tiempo entre pasos ya no depende de la velocidad de
+// tipeo del operador. STOP/fault cortan de inmediato via sysState.currentDirection.
+static bool     testMoveAcelera      = false;
+static uint32_t lastTestRampMs       = 0;
+static uint32_t lastTestTelemetryMs  = 0;
+constexpr uint32_t TEST_RAMP_STEP_INTERVAL_MS  = 50;
+constexpr uint32_t TEST_TELEMETRY_INTERVAL_MS  = 250;
+
+// Deteccion de tope mecanico por corriente para movimientos de test/ACAL,
+// SIN pasar por oc_checkOverCurrent()/safeState(): esa funcion es la falla
+// dura global (isFaulted=true, requiere RST) pensada como ultimo respaldo en
+// cualquier modo, no para parar comodo durante calibracion. Reusa
+// oc_checkOverCurrentWithRaw() (funcion pura, sin efecto lateral).
+//
+// El check global (oc_checkOverCurrent(), OC_TRIP_PERSIST_MS=30 en
+// overcurrent.h) corre SIN CONDICION de modo cada 5ms desde loop(), ANTES
+// del switch(sysMode) que llega a este archivo. Si esta deteccion suave
+// usara el mismo umbral de tiempo, ambas empiezan a contar en el mismo
+// instante (la misma corriente real cruzando el mismo umbral) y el check
+// global gana la carrera casi siempre por correr primero en el orden de
+// loop() -- dispara safeState() (requiere RST) antes de que este codigo
+// llegue a actuar, dejando el "auto-stop sin fault" inutilizable en la
+// practica. Por eso TEST_STALL_PERSIST_MS tiene que ser estrictamente menor
+// que OC_TRIP_PERSIST_MS: el corte suave debe cortar el PWM (bajando la
+// corriente real) antes de que el temporizador del check global llegue a
+// sus 30ms, evitando que el fault duro llegue a dispararse.
+static bool     testStallActive     = false;
+static uint32_t testStallStartMs    = 0;
+constexpr uint32_t TEST_STALL_PERSIST_MS = 15;
+static_assert(TEST_STALL_PERSIST_MS < OC_TRIP_PERSIST_MS,
+    "El auto-stop suave debe ganarle la carrera al corte global (safeState); "
+    "si no, requeriria RST igual y no cumple su proposito.");
+
 static char cmdBuffer[24];
 static uint8_t cmdIndex = 0;
 
@@ -215,6 +259,8 @@ static void comandoDIR(const char* arg);
 static void registrarCruce(int16_t posicion);
 static void iniciarAutoCalibracion();
 static void tickAutoCalibracion();
+static void imprimirTelemetriaCorriente();
+static bool detectarTopeSinFault();
 
 static uint8_t rampedVel = 0;
 
@@ -354,6 +400,36 @@ void mover(uint8_t vel, bool acelera) {
     }
 }
 
+// Continua una linea de Serial ya abierta (sin println previo) con los datos
+// de corriente en vivo. Usado tanto en el eco de FWD/REV/MOVEFWD/MOVEREV como
+// en la telemetria periodica de tickCalibration() durante un movimiento de test.
+static void imprimirTelemetriaCorriente() {
+    Serial.print(F(" | I_raw="));
+    Serial.print(analogRead(PIN_IS_SENSE));
+    Serial.print(F(" filtCurrent="));
+    Serial.print(static_cast<uint16_t>(filterCurrent.filteredValue));
+    Serial.print(F(" rampedVel="));
+    Serial.println(rampedVel);
+}
+
+// Ver comentario junto a testStallActive: mismo umbral+debounce que
+// oc_checkOverCurrent() pero sin safeState(). Devuelve true una sola vez que
+// la corriente se sostuvo por encima del umbral durante TEST_STALL_PERSIST_MS;
+// el llamador decide la consecuencia (aqui: detener() simple).
+static bool detectarTopeSinFault() {
+    uint16_t raw = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
+    if (!oc_checkOverCurrentWithRaw(raw)) {
+        testStallActive = false;
+        return false;
+    }
+    uint32_t now = millis();
+    if (!testStallActive) {
+        testStallActive = true;
+        testStallStartMs = now;
+    }
+    return (now - testStallStartMs) >= TEST_STALL_PERSIST_MS;
+}
+
 void monitorStallCurrent() {
     if (sysState.currentDirection == ActuatorDirection::STOP) { return; }
 
@@ -405,7 +481,10 @@ void checkSignalLoss(uint16_t rawPedal, uint16_t rawFeedback) {
             feedbackOutOfRangeSince = now;
         } else if (now - feedbackOutOfRangeSince >= SIGNAL_LOSS_TIMEOUT_MS) {
             safeState();
-            Serial.println(F("CRITICAL: PERDIDA DE SEÑAL FEEDBACK (A1 fuera de rango calibrado)."));
+            Serial.print(F("CRITICAL: PERDIDA DE SEÑAL FEEDBACK (A1 fuera de rango calibrado). raw="));
+            Serial.print(rawFeedback);
+            Serial.print(F(" mMin=")); Serial.print(cfg.mMin);
+            Serial.print(F(" mMax=")); Serial.println(cfg.mMax);
             return;
         }
     } else {
@@ -507,31 +586,31 @@ static void tickAutoCalibracion() {
             bool haciaAcel = cfg.accelIsFwd;
             mover(autoVel, haciaAcel);
 
-            // Verificar overcurrent cada 50ms
-            static uint32_t lastOcCheck = 0;
-            if (millis() - lastOcCheck >= 50) {
-                lastOcCheck = millis();
-                if (oc_isCalibrated() && oc_checkOverCurrent()) {
-                    // Overcurrent detectado = tope mecánico
-                    uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
-                    if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                        curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
-                    }
-                    cfg.mMax = static_cast<int16_t>(filterFeedback.filteredValue);
-                    detener();
-                    if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                        cfg.iLimMax = static_cast<int16_t>(curSense);
-                    } else {
-                        cfg.iLimMax = 0;
-                        Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MAX, envolvente desactivada para ese extremo"));
-                    }
-                    Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
-                    Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
-                    Serial.println(F(") guardado (tope ACELERACION por overcurrent)."));
-                    calState = CalState::AUTO_MOVE_TO_MIN;
-                    autoStepStartMs = millis();
-                    Serial.println(F("Paso 5/5: Buscando tope DESACELERACION (overcurrent)..."));
+            // Verificar tope en cada tick (no gatear a 50ms: detectarTopeSinFault()
+            // tiene que ganarle la carrera al corte global de 30ms, ver comentario
+            // junto a TEST_STALL_PERSIST_MS. oc_checkOverCurrent() NO se usa aca
+            // a proposito: dispara safeState() y deja isFaulted=true sin que nada
+            // lo limpie antes de AUTO_MOVE_TO_MIN, matando el segundo tramo del ACAL.
+            if (oc_isCalibrated() && detectarTopeSinFault()) {
+                // Tope detectado = stall real contra el limite mecanico
+                uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+                if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                    curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
                 }
+                cfg.mMax = static_cast<int16_t>(filterFeedback.filteredValue);
+                detener();
+                if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                    cfg.iLimMax = static_cast<int16_t>(curSense);
+                } else {
+                    cfg.iLimMax = 0;
+                    Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MAX, envolvente desactivada para ese extremo"));
+                }
+                Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
+                Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
+                Serial.println(F(") guardado (tope ACELERACION por overcurrent)."));
+                calState = CalState::AUTO_MOVE_TO_MIN;
+                autoStepStartMs = millis();
+                Serial.println(F("Paso 5/5: Buscando tope DESACELERACION (overcurrent)..."));
             }
             // Timeout seguridad 30s
             if (millis() - autoStepStartMs > 30000) {
@@ -547,27 +626,25 @@ static void tickAutoCalibracion() {
             bool haciaAcel = !cfg.accelIsFwd;  // dirección opuesta
             mover(autoVel, haciaAcel);
 
-            static uint32_t lastOcCheck = 0;
-            if (millis() - lastOcCheck >= 50) {
-                lastOcCheck = millis();
-                if (oc_isCalibrated() && oc_checkOverCurrent()) {
-                    uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
-                    if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                        curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
-                    }
-                    cfg.mMin = static_cast<int16_t>(filterFeedback.filteredValue);
-                    detener();
-                    if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                        cfg.iLimMin = static_cast<int16_t>(curSense);
-                    } else {
-                        cfg.iLimMin = 0;
-                        Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MIN, envolvente desactivada para ese extremo"));
-                    }
-                    Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
-                    Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
-                    Serial.println(F(") guardado (tope DESACELERACION por overcurrent)."));
-                    calState = CalState::AUTO_SAVE;
+            // Ver comentario en AUTO_MOVE_TO_MAX: verificar en cada tick, sin
+            // pasar por oc_checkOverCurrent()/safeState().
+            if (oc_isCalibrated() && detectarTopeSinFault()) {
+                uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
+                if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                    curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
                 }
+                cfg.mMin = static_cast<int16_t>(filterFeedback.filteredValue);
+                detener();
+                if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
+                    cfg.iLimMin = static_cast<int16_t>(curSense);
+                } else {
+                    cfg.iLimMin = 0;
+                    Serial.println(F("ADVERTENCIA: corriente no valida en AUTO_MOVE_TO_MIN, envolvente desactivada para ese extremo"));
+                }
+                Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
+                Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
+                Serial.println(F(") guardado (tope DESACELERACION por overcurrent)."));
+                calState = CalState::AUTO_SAVE;
             }
             if (millis() - autoStepStartMs > 30000) {
                 detener();
@@ -605,6 +682,39 @@ static void tickAutoCalibracion() {
 }
 
 static void tickCalibration() {
+    // Auto-avance de rampa + telemetria de corriente para los movimientos de
+    // test (FWD/REV/MOVEFWD/MOVEREV). Solo aplica en los estados donde esos
+    // comandos mueven el motor; STOP/fault ya dejan sysState.currentDirection
+    // en STOP (via detener()), lo que corta esto de inmediato.
+    if ((calState == CalState::DIR_TEST || calState == CalState::LIMIT_ACCEL ||
+         calState == CalState::LIMIT_DECEL) &&
+        sysState.currentDirection != ActuatorDirection::STOP) {
+
+        if (oc_isCalibrated() && detectarTopeSinFault()) {
+            detener();
+            testStallActive = false;
+            Serial.print(F("[TEST] AUTO-STOP: tope detectado (corriente sostenida)"));
+            imprimirTelemetriaCorriente();
+            if (calState == CalState::LIMIT_ACCEL) {
+                Serial.println(F("Si es el tope de ACELERACION, envie SETMAX."));
+            } else if (calState == CalState::LIMIT_DECEL) {
+                Serial.println(F("Si es el tope de DESACELERACION, envie SETMIN."));
+            }
+            return;
+        }
+
+        uint32_t nowTest = millis();
+        if (rampedVel < VEL_TEST && (nowTest - lastTestRampMs) >= TEST_RAMP_STEP_INTERVAL_MS) {
+            lastTestRampMs = nowTest;
+            mover(VEL_TEST, testMoveAcelera);
+        }
+        if ((nowTest - lastTestTelemetryMs) >= TEST_TELEMETRY_INTERVAL_MS) {
+            lastTestTelemetryMs = nowTest;
+            Serial.print(F("[TEST]"));
+            imprimirTelemetriaCorriente();
+        }
+    }
+
     switch (calState) {
         case CalState::IDLE:
         case CalState::PEDAL_MIN_WAIT:
@@ -708,19 +818,23 @@ static void comandoDIR(const char* arg) {
 static void procesarComandoCal() {
     if (strcmp(cmdBuffer, "FWD") == 0) {
         if (calState == CalState::DIR_TEST) {
+            testMoveAcelera = true;
             mover(VEL_TEST, true);
             Serial.print(F("Motor FWD ("));
             Serial.print(cfg.accelIsFwd ? F("acelera") : F("desacelera"));
-            Serial.println(F(")"));
+            Serial.print(F(")"));
+            imprimirTelemetriaCorriente();
         }
         return;
     }
     if (strcmp(cmdBuffer, "REV") == 0) {
         if (calState == CalState::DIR_TEST) {
+            testMoveAcelera = false;
             mover(VEL_TEST, false);
             Serial.print(F("Motor REV ("));
             Serial.print(cfg.accelIsFwd ? F("desacelera") : F("acelera"));
-            Serial.println(F(")"));
+            Serial.print(F(")"));
+            imprimirTelemetriaCorriente();
         }
         return;
     }
@@ -733,42 +847,41 @@ static void procesarComandoCal() {
     if (strcmp(cmdBuffer, "MOVEFWD") == 0) {
         if (calState == CalState::LIMIT_ACCEL || calState == CalState::LIMIT_DECEL) {
             bool moverHaciaAcel = cfg.accelIsFwd;
+            testMoveAcelera = moverHaciaAcel;
             mover(VEL_TEST, moverHaciaAcel);
             if (calState == CalState::LIMIT_ACCEL) {
-                Serial.println(F("Moviendo hacia limite de ACELERACION..."));
+                Serial.print(F("Moviendo hacia limite de ACELERACION..."));
             } else {
-                Serial.println(F("Moviendo hacia limite de DESACELERACION..."));
+                Serial.print(F("Moviendo hacia limite de DESACELERACION..."));
             }
+            imprimirTelemetriaCorriente();
         }
         return;
     }
     if (strcmp(cmdBuffer, "MOVEREV") == 0) {
         if (calState == CalState::LIMIT_ACCEL || calState == CalState::LIMIT_DECEL) {
             bool moverHaciaAcel = !cfg.accelIsFwd;
+            testMoveAcelera = moverHaciaAcel;
             mover(VEL_TEST, moverHaciaAcel);
             if (calState == CalState::LIMIT_ACCEL) {
-                Serial.println(F("Moviendo hacia limite de ACELERACION..."));
+                Serial.print(F("Moviendo hacia limite de ACELERACION..."));
             } else {
-                Serial.println(F("Moviendo hacia limite de ACELERACION..."));
+                // Fix: esta rama imprimia "ACELERACION" en ambos casos (bug preexistente).
+                Serial.print(F("Moviendo hacia limite de DESACELERACION..."));
             }
+            imprimirTelemetriaCorriente();
         }
         return;
     }
 
     if (strcmp(cmdBuffer, "SETMAX") == 0) {
         if (calState == CalState::LIMIT_ACCEL) {
-            uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
-            if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
-            }
             cfg.mMax = static_cast<int16_t>(filterFeedback.filteredValue);
             detener();
-            if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                cfg.iLimMax = static_cast<int16_t>(curSense);
-            } else {
-                cfg.iLimMax = 0;
-                Serial.println(F("ADVERTENCIA: corriente no valida en SETMAX, envolvente de corriente desactivada para ese extremo"));
-            }
+            // Captura manual (a criterio del usuario, no contra stall real): la
+            // envolvente de corriente por endpoint queda desactivada para este
+            // extremo. Solo ACAL (stall real via oc_checkOverCurrent()) la calibra.
+            cfg.iLimMax = 0;
             Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
             Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
             Serial.println(F(") guardado (tope ACELERACION)."));
@@ -787,18 +900,11 @@ static void procesarComandoCal() {
 
     if (strcmp(cmdBuffer, "SETMIN") == 0) {
         if (calState == CalState::LIMIT_DECEL) {
-            uint16_t curSense = static_cast<uint16_t>(filterCurrent.filteredValue);
-            if (!endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                curSense = static_cast<uint16_t>(analogRead(PIN_IS_SENSE));
-            }
             cfg.mMin = static_cast<int16_t>(filterFeedback.filteredValue);
             detener();
-            if (endpointCurrentReadingValid(curSense, oc_getNominal())) {
-                cfg.iLimMin = static_cast<int16_t>(curSense);
-            } else {
-                cfg.iLimMin = 0;
-                Serial.println(F("ADVERTENCIA: corriente no valida en SETMIN, envolvente de corriente desactivada para ese extremo"));
-            }
+            // Ver nota en SETMAX: captura manual, envolvente de corriente
+            // desactivada para este extremo (solo ACAL la calibra contra stall real).
+            cfg.iLimMin = 0;
             Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
             Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
             Serial.println(F(") guardado (tope DESACELERACION)."));
@@ -1118,6 +1224,11 @@ static void tickOperation() {
         if (abs(static_cast<int>(error)) > static_cast<int16_t>(UMBRAL_REACTIVACION)) {
             asentado = false;
             lastPidTime = micros();
+            // Misma razon que primerCicloTrasHueco mas abajo: errorAnterior quedo
+            // en 0 (stale) durante todo el tiempo asentado, sin pasar por
+            // pidCompute(). Sembrarlo con el error actual anula la derivada
+            // espuria del primer ciclo tras despertar.
+            errorAnterior = error;
         }
     }
 
@@ -1139,7 +1250,15 @@ static void tickOperation() {
 
         uint32_t nowUs = micros();
         float Ts = static_cast<float>(static_cast<int32_t>(nowUs - lastPidTime)) / 1000000.0f;
-        if (Ts <= 0.0f || Ts > 0.1f) { Ts = 0.01f; }
+        // Ts invalido/hueco largo (>100ms) = primer ciclo real tras un reset o una
+        // pausa (ej. toda una sesion de CALIBRATION). errorAnterior pudo haber
+        // quedado en 0 mientras el error actual ya es grande (pedal movido durante
+        // la pausa) -- derivada=(errorActual-0)/0.01 satura el PID a full PWM de
+        // arranque sin que el pedal lo haya pedido asi. Sembrar errorAnterior con
+        // el error actual solo este ciclo anula la derivada espuria sin tocar el
+        // filtrado normal de ciclos siguientes.
+        bool primerCicloTrasHueco = (Ts <= 0.0f || Ts > 0.1f);
+        if (primerCicloTrasHueco) { Ts = 0.01f; }
         lastPidTime = nowUs;
 
         bool direccionHaciaMax = (error > 0);
@@ -1199,7 +1318,7 @@ static void tickOperation() {
         if (!enLimiteMecanico) {
             PidInput pidIn;
             pidIn.errorActual = error;
-            pidIn.errorAnterior = errorAnterior;
+            pidIn.errorAnterior = primerCicloTrasHueco ? error : errorAnterior;
             pidIn.integralAccumulator = integralAccumulator;
             pidIn.Ts = Ts;
             pidIn.kp = cfg.kp;
@@ -1228,7 +1347,10 @@ static void tickOperation() {
         if (asentado) { Serial.print(F(" [ASENTADO]")); }
         Serial.print(F(" Kp:")); Serial.print(cfg.kp, 1);
         Serial.print(F(" Ki:")); Serial.print(cfg.ki, 2);
-        Serial.print(F(" Kd:")); Serial.println(cfg.kd, 2);
+        Serial.print(F(" Kd:")); Serial.print(cfg.kd, 2);
+        Serial.print(F(" A1raw:")); Serial.print(lastRawFeedback);
+        Serial.print(F(" OCR1A(L):")); Serial.print(OCR1A);
+        Serial.print(F(" OCR1B(R):")); Serial.println(OCR1B);
         reportTimer = nowMs;
     }
 }
@@ -1466,15 +1588,34 @@ void setup() {
     wdt_enable(WDTO_2S);
 }
 
+// Mediana de 3 lecturas consecutivas del mismo canal ADC. El cable de A1
+// (feedback) corre junto al del motor/puente H (el pot esta montado en el
+// actuador); A0 (pedal) esta lejos, en la cabina -- por eso A1 puede levantar
+// un pico de ruido EMI del conmutado PWM que A0 no ve, sin que sea el riel de
+// 5V compartido (ratiometrico, no lo explicaria) ni una falla real de señal.
+// La mediana descarta un pico puntual sin enmascarar una falla sostenida real
+// (cable cortado sigue leyendo mal en las 3 muestras). No cambia el margen ni
+// el timeout de checkSignalLoss(), solo la fidelidad de la muestra cruda.
+static uint16_t readAdcMedian3(uint8_t pin) {
+    uint16_t a = static_cast<uint16_t>(analogRead(pin));
+    uint16_t b = static_cast<uint16_t>(analogRead(pin));
+    uint16_t c = static_cast<uint16_t>(analogRead(pin));
+    if (a > b) { uint16_t t = a; a = b; b = t; }
+    if (b > c) { uint16_t t = b; b = c; c = t; }
+    if (a > b) { uint16_t t = a; a = b; b = t; }
+    return b;
+}
+
 void loop() {
     wdt_reset();  // Reset watchdog al inicio de cada loop
 
     procesarSerial();
 
-    uint16_t rawPedal    = static_cast<uint16_t>(analogRead(pinPotOp));
-    uint16_t rawFeedback = static_cast<uint16_t>(analogRead(pinPotFeed));
+    uint16_t rawPedal    = readAdcMedian3(pinPotOp);
+    uint16_t rawFeedback = readAdcMedian3(pinPotFeed);
     filterPedal.update(static_cast<float>(rawPedal));
     filterFeedback.update(static_cast<float>(rawFeedback));
+    lastRawFeedback = rawFeedback;
     checkSignalLoss(rawPedal, rawFeedback);
 
     if (deadTimeActive) {

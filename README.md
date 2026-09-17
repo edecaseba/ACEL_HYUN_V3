@@ -2,7 +2,7 @@
 
 Controlador electrónico de acelerador para excavadora Hyundai R250 LC7 con puente H IBT-2 (BTS7960), control PID en lazo cerrado y cumplimiento de normativas de seguridad industrial ISO 13849, ISO 7637-2 e ISO 13766.
 
-**Versión actual: v2.0.27 (2026-08-28)** — envolvente de corriente por endpoint (sin validar en banco); bring-up de v2.0.26 sigue sin cerrar. Ver `CHANGELOG.md` y `PENDIENTES.md`.
+**Versión actual: v2.0.28 (2026-09-10)** — dos fixes de falsos disparos de sobrecorriente encontrados en calibración en banco real (envolvente de endpoint manual + debounce del stall global); sin confirmar en hardware todavía. Ver `CHANGELOG.md` y `PENDIENTES.md`.
 
 ---
 
@@ -92,6 +92,11 @@ ACEL_HYUN_V3/
 - ✅ **Boot Security**: Pines de potencia configurados antes de activar enable
 - ✅ **Zero Dynamic RAM**: Sin fragmentación de memoria en runtime
 
+## Novedades v2.0.28 (2026-09-10)
+
+### Fix crítico: dos falsos disparos de sobrecorriente en calibración en banco real
+Encontrado calibrando en la máquina real (R250 LC7): (1) `SETMAX`/`SETMIN` manual grababan `iLimMax`/`iLimMin` sin garantía de estar contra el tope real, dejando la envolvente de endpoint (v2.0.27) con un umbral por debajo de la corriente normal de operación — ahora la captura manual queda desactivada (`iLim*=0`), solo `ACAL` la calibra porque su captura sí está atada a un stall real. (2) El detector de stall global (`oc_checkOverCurrent()`) disparaba con una sola muestra ADC cruda sin debounce; con corriente real medida en banco (0.7A reposo / ~2A contra el tope), se agregó persistencia de 30ms antes de escalar a Safe State. Detalle completo en `CHANGELOG.md`. **Sin confirmar en hardware todavía** — ver `PENDIENTES.md`.
+
 ## Novedades v2.0.27 (2026-08-28)
 
 ### Envolvente de corriente por endpoint (tope de seguridad secundario)
@@ -133,7 +138,7 @@ Comando `ACAL`: calibra el pedal igual que `CAL` pero busca los topes mecánicos
 | `FWD` / `REV` / `STOP` | Probar dirección motor (paso 3/6 de `CAL`) |
 | `DIR FWD ACEL` / `DIR REV ACEL` | Configurar dirección de aceleración |
 | `MOVEFWD` / `MOVEREV` | Mover a tope de aceleración/desaceleración |
-| `SETMAX` / `SETMIN` | Guardar límite de feedback + corriente de stall del extremo (`iLimMax`/`iLimMin`) |
+| `SETMAX` / `SETMIN` | Guardar límite de feedback (`mMax`/`mMin`). No calibra envolvente de corriente — eso solo lo hace `ACAL` |
 | `SAVE` | Guardar calibración en EEPROM |
 | `TUNE` | Auto-tuning PID por relay (Åström-Hägglund) |
 | `SAVEPID` | Guardar PID de `TUNE` sin validar |
@@ -162,11 +167,11 @@ pio test -e native
 pio run -e nanoatmega328 -t upload
 ```
 
-## Métricas v2.0.27
+## Métricas v2.0.28
 
-- **RAM**: 30.3% (620/2048 bytes)
-- **Flash**: 70.2% (21556/30720 bytes) — incluye el comando `DBG` (temporal) y la envolvente de corriente
-- **Tests**: 64/64 PASS (+15 de `endpoint_current.h`)
+- **RAM**: 30.5% (625/2048 bytes)
+- **Flash**: 69.3% (21298/30720 bytes) — incluye el comando `DBG` (temporal), la envolvente de corriente y el debounce del stall global
+- **Tests**: 68/68 PASS (+4 del debounce de `oc_checkOverCurrent()`)
 
 ## Horas de Desarrollo
 

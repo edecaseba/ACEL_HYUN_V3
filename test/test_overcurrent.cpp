@@ -121,11 +121,96 @@ void test_oc_check_over_current_exact_threshold(void) {
 void test_oc_check_over_current_calls_safe_state(void) {
     oc_setNominalForTest(500);
     oc_setSigmaForTest(10);
+    mock_safe_state_called = false;
+    ocOverActive = false;
+    ocOverStartMs = 0;
     mock_analog_read_value = 951;  // above threshold 950
 
+    mock_millis_value = 0;
+    oc_checkOverCurrent();   // arranca el debounce, no dispara todavia
+    mock_millis_value = 30;  // corriente sostenida 30ms
     oc_checkOverCurrent();
 
     TEST_ASSERT_TRUE(mock_safe_state_called);
+}
+
+void test_oc_check_over_current_single_spike_does_not_trip(void) {
+    // Pico de arranque real (breakaway de friccion / inrush): una sola
+    // muestra por encima del umbral no alcanza para disparar Safe State.
+    oc_setNominalForTest(500);
+    oc_setSigmaForTest(10);
+    mock_safe_state_called = false;
+    ocOverActive = false;
+    ocOverStartMs = 0;
+    mock_analog_read_value = 951;
+    mock_millis_value = 0;
+
+    bool result = oc_checkOverCurrent();
+
+    TEST_ASSERT_FALSE(result);
+    TEST_ASSERT_FALSE(mock_safe_state_called);
+}
+
+void test_oc_check_over_current_not_yet_at_29ms(void) {
+    oc_setNominalForTest(500);
+    oc_setSigmaForTest(10);
+    mock_safe_state_called = false;
+    ocOverActive = false;
+    ocOverStartMs = 0;
+    mock_analog_read_value = 951;
+
+    mock_millis_value = 0;
+    oc_checkOverCurrent();
+    mock_millis_value = 29;
+    bool result = oc_checkOverCurrent();
+
+    TEST_ASSERT_FALSE(result);
+    TEST_ASSERT_FALSE(mock_safe_state_called);
+}
+
+void test_oc_check_over_current_trips_at_30ms_sustained(void) {
+    oc_setNominalForTest(500);
+    oc_setSigmaForTest(10);
+    mock_safe_state_called = false;
+    ocOverActive = false;
+    ocOverStartMs = 0;
+    mock_analog_read_value = 951;
+
+    mock_millis_value = 0;
+    oc_checkOverCurrent();
+    mock_millis_value = 30;
+    bool result = oc_checkOverCurrent();
+
+    TEST_ASSERT_TRUE(result);
+    TEST_ASSERT_TRUE(mock_safe_state_called);
+}
+
+void test_oc_check_over_current_drop_below_threshold_resets_debounce(void) {
+    // Un pico que baja de umbral antes de persistir reinicia el conteo: el
+    // siguiente pico tiene que persistir sus propios 30ms, no heredar tiempo.
+    oc_setNominalForTest(500);
+    oc_setSigmaForTest(10);
+    mock_safe_state_called = false;
+    ocOverActive = false;
+    ocOverStartMs = 0;
+
+    mock_millis_value = 0;
+    mock_analog_read_value = 951;
+    oc_checkOverCurrent();          // arranca debounce en t=0
+
+    mock_millis_value = 10;
+    mock_analog_read_value = 500;   // cae por debajo del umbral
+    oc_checkOverCurrent();          // debe resetear
+
+    mock_millis_value = 15;
+    mock_analog_read_value = 951;   // nuevo pico, debounce reinicia en t=15
+    oc_checkOverCurrent();
+
+    mock_millis_value = 44;         // 29ms desde el reinicio, todavia no
+    bool result = oc_checkOverCurrent();
+
+    TEST_ASSERT_FALSE(result);
+    TEST_ASSERT_FALSE(mock_safe_state_called);
 }
 
 void run_overcurrent_tests(void) {
@@ -142,6 +227,8 @@ void run_overcurrent_tests(void) {
     ocSum = 0;
     ocSumSq = 0;
     ocLastSampleTime = 0;
+    ocOverActive = false;
+    ocOverStartMs = 0;
 
     RUN_TEST(test_oc_load_calibration_defaults_when_eeprom_empty);
     RUN_TEST(test_oc_load_calibration_reads_valid_values);
@@ -154,4 +241,8 @@ void run_overcurrent_tests(void) {
     RUN_TEST(test_oc_check_over_current_above_threshold);
     RUN_TEST(test_oc_check_over_current_exact_threshold);
     RUN_TEST(test_oc_check_over_current_calls_safe_state);
+    RUN_TEST(test_oc_check_over_current_single_spike_does_not_trip);
+    RUN_TEST(test_oc_check_over_current_not_yet_at_29ms);
+    RUN_TEST(test_oc_check_over_current_trips_at_30ms_sustained);
+    RUN_TEST(test_oc_check_over_current_drop_below_threshold_resets_debounce);
 }

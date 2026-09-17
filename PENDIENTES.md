@@ -1,7 +1,134 @@
 # PENDIENTES — ACEL_HYUN_V3
 
-**Última actualización:** 2026-08-28
-**Estado del repo:** rama `chore/multi-tool-agent-pipeline` pusheada a `origin` (NO mergeada a `main` — esperando validación en banco de v2.0.27). Working tree limpio.
+**Última actualización:** 2026-09-16
+**Estado del repo:** rama `chore/multi-tool-agent-pipeline`. Working tree con cambios sin commitear — pendiente de confirmar en banco antes de commitear/pushear.
+
+---
+
+## ✅ RESUELTO (causa raíz, no firmware) 2026-09-16 — OPERATION no confiable en la primera transición tras CALIBRATION
+
+**Entregado hoy en banco:** modo manual (`CAL` + `FWD`/`REV`/`MOVEFWD`/`MOVEREV`/`STOP`) — validado
+muchas veces en la sesión, dirección siempre correcta. El modo automático (`OPERATION`,
+pedal→PID) no se entregó como confiable en el momento, pero **la causa ya está identificada y no
+es firmware** — ver "Causa raíz confirmada" más abajo. Pendiente solo el ajuste mecánico +
+recalibración + reconfirmación en banco.
+
+### Síntoma (reproducido 4 veces, sesión completa en `ai/shared/LEARNINGS.md` si hace falta el detalle)
+
+Justo al primer movimiento real del PID después de `SAVE` (sea con el pedal llevado de golpe a
+fondo, o movido despacio), la lectura de `A1` (feedback) **baja** hacia/mas alla de `mMin` en vez
+de subir hacia `mMax`, y `checkSignalLoss` corta en <50ms (correctamente — el corte no es el bug,
+es la defensa haciendo su trabajo).
+
+### Lo que SÍ se descartó, verificado con evidencia (no repetir esta investigación desde cero)
+
+- **No es bug de selección de dirección en firmware.** `direccionHaciaMax = (error>0)` y el mapeo
+  `usarR_PWM = acelera ? cfg.accelIsFwd : !cfg.accelIsFwd` son idénticos entre `tickCalibration()`
+  y `tickOperation()` — mismo código, mismo `mover()`.
+- **No es mismatch de pines/registros.** `PIN_L_PWM=9`(OC1A) / `PIN_R_PWM=10`(OC1B) — confirmado
+  consistente con `pwmWriteMotor()`. Se agregó telemetría de `OCR1A(L)`/`OCR1B(R)` en operación y
+  se confirmó por registro que el canal correcto (`OCR1B`/R_PWM, acelerar) es el que se activa.
+- **No es la envolvente de corriente por endpoint** — con `iLimMax=iLimMin=0` (captura manual),
+  `endpointGuardStep()` retorna `EP_ALLOW` de inmediato (no-op confirmado leyendo `endpoint_current.h`).
+- **No es el riel de 5V compartido.** El pedal (A0) nunca muestra el mismo problema; si fuera el
+  riel (medición ratiométrica contra `AVcc`), A0 se vería afectado igual.
+- **No es ruido EMI de una sola muestra.** Se agregó `readAdcMedian3()` (mediana de 3 lecturas
+  consecutivas para A0/A1) y el síntoma persistió igual.
+- **`firstMovementAfterStop` se confirmó en `true`** entrando a `OPERATION` (el `stop` previo a
+  `SETMIN` lo deja así), por lo que el primer `mover()` de operación NO debería pasar por dead-time.
+
+### Ya arreglado en el camino (quedó en el firmware, confirmado con build+tests, no revertir)
+
+- **Derivative kick #1**: `Ts` clampeado a 0.01s tras un hueco largo (ej. toda una sesión de CAL)
+  con `errorAnterior` stale en 0 generaba una derivada artificial enorme. Fix: sembrar
+  `errorAnterior = error` cuando `Ts` se clampea (`primerCicloTrasHueco` en `tickOperation()`).
+- **Derivative kick #2**: mismo problema pero al "despertar" de `asentado` (error supera
+  `UMBRAL_REACTIVACION`) — `lastPidTime` se resetea ahí pero `errorAnterior` seguía stale. Mismo fix.
+- **Telemetría de diagnóstico agregada** (temporal, sacar junto con `DBG` al cerrar la puesta a
+  punto): `A1raw`, `OCR1A(L)`, `OCR1B(R)` en cada línea de operación; `raw`/`mMin`/`mMax` en el
+  mensaje de `CRITICAL: PERDIDA DE SEÑAL FEEDBACK`.
+
+### Causa raíz confirmada (aporte del cliente en banco, no fue necesario tocar firmware)
+
+**El potenciómetro de feedback, solidario al eje del motor, está montado con su arco de trabajo a
+caballo del punto muerto (hueco/discontinuidad) del propio potenciómetro.** Rango eléctrico real:
+~1,5V en ralentí, ~4V en máxima aceleración. El eje gira más de lo que el pote cubre eléctricamente,
+así que al ir de ralentí a aceleración el wiper cruza el hueco y la lectura se desploma hacia 0V
+antes de "reaparecer" del lado de los 4V — y viceversa al volver a ralentí. Confirmado con la
+conversión a ADC (10 bits, ref 5V): 1,5V≈307, 4V≈818, que coincide casi exacto con `mMin`/`mMax`
+capturados en cada calibración de la sesión (319-321 / 809-827). Esto explica el patrón completo:
+`checkSignalLoss()` cortaba correctamente ante una lectura cruda genuinamente fuera de rango — no
+era un bug de dirección, EMI, ni riel compartido (todo eso se descartó con evidencia antes de
+llegar acá, ver arriba). Ningún firmware puede tolerar esto de forma segura sin poder distinguir
+"cruce del hueco del pote" de "cable cortado".
+
+### Fix mecánico (pendiente de ejecutar y confirmar en banco)
+
+1. Aflojar el acople del potenciómetro al eje del motor (tornillo prisionero / acople flexible).
+2. Girar el **cuerpo del potenciómetro** (no el eje del motor) unos grados hasta que el arco
+   ralentí↔máximo quede lejos del punto muerto, con margen de sobra a cada lado.
+3. Volver a apretar el acople.
+4. Repetir `CAL` completo (`OK`/`OK`/`DIR`/`MOVEFWD`+`SETMAX`/`MOVEREV`+`SETMIN`/`SAVE`, sin `TUNE`).
+5. Probar el pedal en `OPERATION` en todo el rango, con alguien mirando el actuador. Recién ahí
+   dar el modo automático por confiable.
+
+Los fixes de firmware que quedaron de la sesión (derivative kick x2, mediana de 3 en el ADC) siguen
+siendo mejoras válidas independientes de esto — no revertir.
+
+---
+
+## ⏳ EN CURSO 2026-09-10 — v2.0.28, sesión de calibración en banco real (con cliente presente)
+
+### Qué se encontró y qué se arregló (ver `CHANGELOG.md` v2.0.28 para el detalle técnico)
+
+1. **`SETMAX`/`SETMIN` manual cortaba con la envolvente de endpoint (v2.0.27) sin sobrecorriente real** — la captura manual de `iLimMax`/`iLimMin` no estaba atada a un stall real (a diferencia de `ACAL`). Arreglado: manual ya no graba `iLim*` (queda en 0, envolvente desactivada para ese extremo, `ACAL` sin cambios).
+2. **El detector de stall global (`oc_checkOverCurrent()`) cortaba con una sola muestra ADC sin debounce** — se agregó persistencia de 30ms.
+3. Con pinza amperométrica: **corriente real medida 0.7A reposo / ~2A contra el tope mecánico.** Esto es la evidencia clave de que el corte no era sobrecorriente real.
+
+### ⚠️ SIN CERRAR — contradice la hipótesis de la sesión 2026-08-27 (ver más abajo, "BRING-UP EN HARDWARE REAL")
+
+Esa sesión concluyó que el actuador pedía **~43A** y que el PSU foldeaba (A2 clavado en ~988-996,
+interpretado como el BTS7960 señalando fallo interno por su pin IS, no corriente real). Hoy la
+pinza amperométrica dio **0.7A/2A reales** — un orden de magnitud por debajo. Dos posibilidades a
+revisar mañana, ninguna descartada todavía:
+
+- El problema mecánico/de alimentación de esa sesión **ya se resolvió por separado** (¿se destrabó
+  el vástago? ¿se cambió algo del PSU o del cableado desde entonces?) y hoy es un actuador sano —
+  en ese caso el debounce de 30ms es la solución completa.
+- Hay **dos causas superpuestas**: la de fondo (mecánica/alimentación, sigue latente) y la nueva
+  (debounce). Si mañana el corte reaparece incluso con el debounce y current real bajo, hay que
+  retomar la lista de verificación mecánica de 2026-08-27 (punto 1 de "PRÓXIMOS PASOS" ahí abajo:
+  mover el vástago a mano con el motor desconectado).
+
+### PRÓXIMO PASO INMEDIATO (mañana)
+
+1. Reflashear `pio run -e nanoatmega328 -t upload --upload-port /dev/ttyUSB0` (quedó compilado y
+   testeado pero no confirmado en banco al cortar la sesión de hoy).
+2. Repetir la secuencia que antes cortaba (`CAL` → `DIR` → `FWD`/`REV` varias veces seguidas en
+   ambos sentidos) y confirmar que ya no corta antes de moverse de verdad.
+3. Completar la calibración manual hasta `SAVE`.
+4. Si corta de nuevo: pedir `DBG` en el momento del corte (raw vs `filtCurrent`) y retomar la lista
+   mecánica de 2026-08-27 de abajo.
+
+### AGREGADO 2026-09-11 (antes del banco, sin validar todavía)
+
+- `FWD`/`REV`/`MOVEFWD`/`MOVEREV` ahora auto-avanzan la rampa (ya no hace falta reenviar el comando
+  3-4 veces) y muestran `I_raw`/`filtCurrent`/`rampedVel` en cada respuesta y cada 250ms mientras se
+  mueve. Al detectar tope hacen auto-stop **sin falla** (`detener()` simple, sin `RST`) y sugieren
+  `SETMAX`/`SETMIN` según corresponda. Ver `CHANGELOG.md` v2.0.28, entradas del 2026-09-11.
+- ✅ **Bug de `ACAL` corregido**: `AUTO_MOVE_TO_MAX`→`AUTO_MOVE_TO_MIN` usaba `oc_checkOverCurrent()`
+  (dispara `safeState()`/`isFaulted=true` sin que nada lo limpiara antes del segundo tramo — nunca
+  llegaba a buscar el tope de desaceleración). Ahora usa la misma detección sin falla que el jog
+  manual. **Ninguno de los dos —el jog manual ni este fix de `ACAL`— se probó todavía en banco.**
+- ⚠️ **Al corregir lo anterior se encontró una condición de carrera** entre el auto-stop suave y el
+  corte global de sobrecorriente (los dos usaban el mismo umbral de 30ms, y el global corre primero
+  en `loop()` — le ganaba la carrera casi siempre, dejando el auto-stop "sin fault" inútil en la
+  práctica). Corregido bajando el umbral del auto-stop suave a 15ms (estrictamente menor al del
+  corte global) + `static_assert` que impide que se vuelva a romper ese márgen sin querer. Ver
+  `CHANGELOG.md`, entrada "Fix: ACAL... + corrección de condición de carrera".
+- **Importante para el banco de hoy**: la coordinación de tiempos (15ms vs 30ms) es la parte más
+  sensible a ruido/ADC real y todavía no se vio en hardware — prestar atención especial a que el
+  auto-stop pare sin pedir `RST` (si pide `RST`, el margen de 15ms no alcanzó y hay que revisarlo).
 
 ---
 
