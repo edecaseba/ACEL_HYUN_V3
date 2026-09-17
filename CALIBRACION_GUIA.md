@@ -136,8 +136,8 @@ DIR FWD ACEL
 Respuesta:
 ```
 Direccion: R_PWM ACELERA. Guardado.
-Paso 4/6: Use MOVEFWD para ir al tope de ACELERACION.
-Cuando llegue, envie SETMAX
+Paso 4/6: Use MOVEREV para ir al tope de DESACELERACION.
+Cuando llegue, envie SETMIN
 ```
 
 **Si REV acelera (L_PWM = acelera):**
@@ -147,67 +147,31 @@ DIR REV ACEL
 Respuesta:
 ```
 Direccion: L_PWM ACELERA. Guardado.
-Paso 4/6: Use MOVEREV para ir al tope de ACELERACION.
-Cuando llegue, envie SETMAX
+Paso 4/6: Use MOVEFWD para ir al tope de DESACELERACION.
+Cuando llegue, envie SETMIN
 ```
 
-> **IMPORTANTE:** El firmware te dice exactamente qué comando usar según tu configuración.
+> **IMPORTANTE:** El firmware te dice exactamente qué comando usar según tu configuración. Se calibra primero el tope de **DESACELERACIÓN** (ralentí, `mMin`) y después el de **ACELERACIÓN** (`mMax`) — al revés del orden de `ACAL` (sección 4), que sigue buscando `mMax` primero.
 
 ---
 
-### Paso 6: Capturar Tope de ACELERACIÓN (SETMAX)
+### Paso 6: Capturar Tope de DESACELERACIÓN (SETMIN)
 
 **Si configuraste `DIR FWD ACEL`:**
 ```
-MOVEFWD
+MOVEREV
 ```
-El motor mueve hacia aceleración. Cuando llegue al tope mecánico:
+El motor mueve hacia desaceleración (ralentí). Cuando llegue al tope mecánico:
 ```
 STOP
-SETMAX
+SETMIN
 ```
 
 **Si configuraste `DIR REV ACEL`:**
 ```
-MOVEREV
-```
-El motor mueve hacia aceleración. Cuando llegue al tope:
-```
-STOP
-SETMAX
-```
-
-Respuesta:
-```
-mMax = XXX (iLimMax = YYY) guardado (tope ACELERACION).
-Paso 5/6: Use MOVEREV para ir al tope de DESACELERACION.
-Cuando llegue, envie SETMIN
-```
-(o `MOVEFWD` según tu configuración)
-
-`iLimMax` es la corriente del sensor (A2) medida contra el tope en ese instante —
-se usa como envolvente de seguridad secundaria en operación (ver sección 10).
-Debe quedar en el rango 300–1022; si sale `iLimMax = 0` + `ADVERTENCIA: corriente
-no valida...`, el actuador no estaba empujando el tope o el sensor A2 lee mal:
-ese extremo va a operar solo con el límite de posición. Re-hacé el `SETMAX`
-manteniendo el actuador apoyado contra el tope.
-
----
-
-### Paso 7: Capturar Tope de DESACELERACIÓN (SETMIN)
-
-Usa el comando opuesto al paso anterior:
-
-**Si usaste MOVEFWD para SETMAX:**
-```
-MOVEREV
-```
-**Si usaste MOVEREV para SETMAX:**
-```
 MOVEFWD
 ```
-
-Cuando llegue al tope opuesto:
+El motor mueve hacia desaceleración. Cuando llegue al tope:
 ```
 STOP
 SETMIN
@@ -216,10 +180,46 @@ SETMIN
 Respuesta:
 ```
 mMin = XXX (iLimMin = YYY) guardado (tope DESACELERACION).
+Paso 5/6: Use MOVEFWD para ir al tope de ACELERACION.
+Cuando llegue, envie SETMAX
+```
+(o `MOVEREV` según tu configuración)
+
+`iLimMin` es la corriente del sensor (A2) medida contra el tope en ese instante —
+se usa como envolvente de seguridad secundaria en operación (ver sección 10).
+Debe quedar en el rango 300–1022; si sale `iLimMin = 0` + `ADVERTENCIA: corriente
+no valida...`, el actuador no estaba empujando el tope o el sensor A2 lee mal:
+ese extremo va a operar solo con el límite de posición. Re-hacé el `SETMIN`
+manteniendo el actuador apoyado contra el tope.
+
+---
+
+### Paso 7: Capturar Tope de ACELERACIÓN (SETMAX)
+
+Usa el comando opuesto al paso anterior:
+
+**Si usaste MOVEREV para SETMIN:**
+```
+MOVEFWD
+```
+**Si usaste MOVEFWD para SETMIN:**
+```
+MOVEREV
+```
+
+Cuando llegue al tope opuesto:
+```
+STOP
+SETMAX
+```
+
+Respuesta:
+```
+mMax = XXX (iLimMax = YYY) guardado (tope ACELERACION).
 Paso 6/6: Envie SAVE para guardar en EEPROM
          o TUNE para auto-ajustar PID primero.
 ```
-(mismo criterio que `iLimMax` — ver el paso anterior y la sección 10)
+(mismo criterio que `iLimMin` — ver el paso anterior y la sección 10)
 
 ---
 
@@ -362,8 +362,8 @@ SetP:45 Act:45 Err:0 [ASENTADO] Kp:27.4 Ki:4.44 Kd:20.00
 | `DIR FWD ACEL` | R_PWM acelera | Paso 4 de `CAL` (si FWD acelera) |
 | `DIR REV ACEL` | L_PWM acelera | Paso 4 de `CAL` (si REV acelera) |
 | `MOVEFWD` / `MOVEREV` | Mover a tope | Pasos 4, 5 de `CAL` |
-| `SETMAX` | Guardar tope aceleración | Paso 4 de `CAL` |
-| `SETMIN` | Guardar tope desaceleración | Paso 5 de `CAL` |
+| `SETMIN` | Guardar tope desaceleración | Paso 4 de `CAL` (ahora va primero) |
+| `SETMAX` | Guardar tope aceleración | Paso 5 de `CAL` |
 | `SAVE` | Guardar calibración en EEPROM | Paso 6 de `CAL` (`ACAL` guarda solo al terminar) |
 | `TUNE` | Auto-tuning PID | Opcional (recomendado), después de `CAL` o `ACAL` |
 | `SAVEPID` | Guardar PID sin validar | Si `TUNE` falla validación |

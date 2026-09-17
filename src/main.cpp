@@ -815,16 +815,16 @@ static void comandoDIR(const char* arg) {
 
     if (strstr(arg, "FWD ACEL") != nullptr || strcmp(arg, "FWD") == 0) {
         cfg.accelIsFwd = true;
-        calState = CalState::LIMIT_ACCEL;
+        calState = CalState::LIMIT_DECEL;
         Serial.println(F("Direccion: R_PWM ACELERA. Guardado."));
-        Serial.println(F("Paso 4/6: Use MOVEFWD para ir al tope de ACELERACION."));
-        Serial.println(F("Cuando llegue, envie SETMAX"));
+        Serial.println(F("Paso 4/6: Use MOVEREV para ir al tope de DESACELERACION."));
+        Serial.println(F("Cuando llegue, envie SETMIN"));
     } else if (strstr(arg, "REV ACEL") != nullptr || strcmp(arg, "REV") == 0) {
         cfg.accelIsFwd = false;
-        calState = CalState::LIMIT_ACCEL;
+        calState = CalState::LIMIT_DECEL;
         Serial.println(F("Direccion: L_PWM ACELERA. Guardado."));
-        Serial.println(F("Paso 4/6: Use MOVEREV para ir al tope de ACELERACION."));
-        Serial.println(F("Cuando llegue, envie SETMAX"));
+        Serial.println(F("Paso 4/6: Use MOVEFWD para ir al tope de DESACELERACION."));
+        Serial.println(F("Cuando llegue, envie SETMIN"));
     } else {
         Serial.println(F("Use: DIR FWD ACEL  o  DIR REV ACEL"));
     }
@@ -900,15 +900,11 @@ static void procesarComandoCal() {
             Serial.print(F("mMax = ")); Serial.print(cfg.mMax);
             Serial.print(F(" (iLimMax = ")); Serial.print(cfg.iLimMax);
             Serial.println(F(") guardado (tope ACELERACION)."));
-            calState = CalState::LIMIT_DECEL;
-            if (cfg.accelIsFwd) {
-                Serial.println(F("Paso 5/6: Use MOVEREV para ir al tope de DESACELERACION."));
-            } else {
-                Serial.println(F("Paso 5/6: Use MOVEFWD para ir al tope de DESACELERACION."));
-            }
-            Serial.println(F("Cuando llegue, envie SETMIN"));
+            calState = CalState::SAVE_PROMPT;
+            Serial.println(F("Paso 6/6: Envie SAVE para guardar en EEPROM"));
+            Serial.println(F("         o TUNE para auto-ajustar PID primero."));
         } else {
-            Serial.println(F("SETMAX no valido aqui. Use en paso 4 (tope ACELERACION)."));
+            Serial.println(F("SETMAX no valido aqui. Use en paso 5 (tope ACELERACION)."));
         }
         return;
     }
@@ -923,11 +919,15 @@ static void procesarComandoCal() {
             Serial.print(F("mMin = ")); Serial.print(cfg.mMin);
             Serial.print(F(" (iLimMin = ")); Serial.print(cfg.iLimMin);
             Serial.println(F(") guardado (tope DESACELERACION)."));
-            calState = CalState::SAVE_PROMPT;
-            Serial.println(F("Paso 6/6: Envie SAVE para guardar en EEPROM"));
-            Serial.println(F("         o TUNE para auto-ajustar PID primero."));
+            calState = CalState::LIMIT_ACCEL;
+            if (cfg.accelIsFwd) {
+                Serial.println(F("Paso 5/6: Use MOVEFWD para ir al tope de ACELERACION."));
+            } else {
+                Serial.println(F("Paso 5/6: Use MOVEREV para ir al tope de ACELERACION."));
+            }
+            Serial.println(F("Cuando llegue, envie SETMAX"));
         } else {
-            Serial.println(F("SETMIN no valido aqui. Use en paso 5 (tope DESACELERACION)."));
+            Serial.println(F("SETMIN no valido aqui. Use en paso 4 (tope DESACELERACION)."));
         }
         return;
     }

@@ -149,7 +149,7 @@ static void procesarComandoCal(const char* cmd) {
             if (calState == CalState::LIMIT_ACCEL) {
                 mock_serial_println("Moviendo hacia limite de ACELERACION...");
             } else {
-                mock_serial_println("Moviendo hacia limite de ACELERACION..."); // CORREGIDO: era DESACELERACION
+                mock_serial_println("Moviendo hacia limite de DESACELERACION...");
             }
         }
         return;
@@ -158,7 +158,7 @@ static void procesarComandoCal(const char* cmd) {
     if (strcmp(cmd, "SETMAX") == 0) {
         if (calState == CalState::LIMIT_ACCEL) {
             mock_detener();
-            calState = CalState::LIMIT_DECEL;
+            calState = CalState::SAVE_PROMPT;
         }
         return;
     }
@@ -166,7 +166,7 @@ static void procesarComandoCal(const char* cmd) {
     if (strcmp(cmd, "SETMIN") == 0) {
         if (calState == CalState::LIMIT_DECEL) {
             mock_detener();
-            calState = CalState::SAVE_PROMPT;
+            calState = CalState::LIMIT_ACCEL;
         }
         return;
     }
@@ -179,11 +179,25 @@ void test_vel_test_is_180_in_mover_during_calibration(void) {
     TEST_ASSERT_EQUAL_UINT8(180, lastPwmValue);
 }
 
-void test_moverev_message_in_limit_decel_says_aceleracion(void) {
+void test_moverev_message_in_limit_decel_says_desaceleracion(void) {
     cfg.accelIsFwd = true;
     calState = CalState::LIMIT_DECEL;
     procesarComandoCal("MOVEREV");
-    TEST_ASSERT_EQUAL_STRING("Moviendo hacia limite de ACELERACION...", lastSerialPrint);
+    TEST_ASSERT_EQUAL_STRING("Moviendo hacia limite de DESACELERACION...", lastSerialPrint);
+}
+
+void test_setmin_transitions_to_limit_accel(void) {
+    cfg.accelIsFwd = true;
+    calState = CalState::LIMIT_DECEL;
+    procesarComandoCal("SETMIN");
+    TEST_ASSERT_TRUE(calState == CalState::LIMIT_ACCEL);
+}
+
+void test_setmax_transitions_to_save_prompt(void) {
+    cfg.accelIsFwd = true;
+    calState = CalState::LIMIT_ACCEL;
+    procesarComandoCal("SETMAX");
+    TEST_ASSERT_TRUE(calState == CalState::SAVE_PROMPT);
 }
 
 void test_moverev_message_in_limit_accel_says_aceleracion(void) {
@@ -303,9 +317,11 @@ void test_signal_plausible_margin_clamped_near_adc_bounds(void) {
 
 void run_main_tests(void) {
     RUN_TEST(test_vel_test_is_180_in_mover_during_calibration);
-    RUN_TEST(test_moverev_message_in_limit_decel_says_aceleracion);
+    RUN_TEST(test_moverev_message_in_limit_decel_says_desaceleracion);
     RUN_TEST(test_moverev_message_in_limit_accel_says_aceleracion);
     RUN_TEST(test_movefwd_message_in_limit_decel_says_desaceleracion);
+    RUN_TEST(test_setmin_transitions_to_limit_accel);
+    RUN_TEST(test_setmax_transitions_to_save_prompt);
     RUN_TEST(test_first_movement_after_stop_is_true_after_detener);
     RUN_TEST(test_first_movement_after_stop_allows_immediate_movement);
     RUN_TEST(test_first_movement_after_stop_resets_after_first_move);
