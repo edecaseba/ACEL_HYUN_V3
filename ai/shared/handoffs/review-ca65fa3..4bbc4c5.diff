@@ -1,0 +1,447 @@
+# Review package: ca65fa3..HEAD
+
+## Commits
+4bbc4c5 feat: Tareas 2 y 3 — frenado anticipado integrado en OPERATION y jog manual
+919c270 feat: Tarea 1 — modulo puro de frenado predictivo (predictive_braking.h)
+
+## Archivos cambiados
+ .../predictive-braking-position-limits.impl.md     | 115 +++++++++++++++++++++
+ .../predictive-braking-position-limits.ledger.md   |   6 ++
+ platformio.ini                                     |   2 +-
+ src/main.cpp                                       |  34 +++++-
+ src/predictive_braking.h                           |  58 +++++++++++
+ test/test_predictive_braking.cpp                   |  72 +++++++++++++
+ test/test_runner.cpp                               |   2 +
+ 7 files changed, 285 insertions(+), 4 deletions(-)
+
+## Diff (-U10)
+diff --git a/ai/shared/handoffs/predictive-braking-position-limits.impl.md b/ai/shared/handoffs/predictive-braking-position-limits.impl.md
+new file mode 100644
+index 0000000..2cf31a9
+--- /dev/null
++++ b/ai/shared/handoffs/predictive-braking-position-limits.impl.md
+@@ -0,0 +1,115 @@
++# Impl — predictive-braking-position-limits
++
++## Tarea 1: Lógica pura de frenado predictivo
++
++Implementada directamente por Claude Code (no por `fw-coder`/opencode): el
++despacho a `opencode --agent fw-coder` se colgó sin producir salida (ver
++`ai/shared/handoffs/predictive-braking-position-limits.ledger.md`), el
++usuario pidió avanzar directo por apuro de tiempo, y el código de la Tarea 1
++ya estaba completo y verificado a mano en el plan (sin ambigüedad de diseño
++que requiriera criterio de implementación) — solo faltaba transcribirlo y
++correr el ciclo rojo/verde.
++
++Archivos:
++- `src/predictive_braking.h` (nuevo) — código idéntico al de la sección 4 del plan.
++- `test/test_predictive_braking.cpp` (nuevo) — mismos 10 casos del plan, adaptado
++  al patrón real del proyecto: sin `setUp`/`tearDown` propios (no hay ninguno
++  definido en ningún `test_*.cpp` existente — Unity usa los weak-defaults de la
++  librería bundleada) y sin `main()` propio (el proyecto corre todo bajo un
++  único binario `native`, un solo `main()` en `test/test_runner.cpp` que llama
++  `run_X_tests()` de cada módulo — confirmado leyendo `test_runner.cpp` y
++  `test_pid.cpp` antes de escribir, tal como pedía la nota del plan).
++- `test/test_runner.cpp` — agregado `extern void run_predictive_braking_tests(void);`
++  y la llamada correspondiente.
++- `platformio.ini` — agregado `test/test_predictive_braking.cpp` al
++  `build_src_filter` del `[env:native]` (los demás test files están listados
++  ahí explícitamente; sin este agregado el archivo nuevo no se compila ni se
++  linkea, aunque exista en disco).
++
++### Ciclo TDD
++
++**Rojo** (`pio test -e native`, sin `src/predictive_braking.h` todavía):
++```
++test/test_predictive_braking.cpp:4:10: fatal error: ../src/predictive_braking.h: No existe el archivo o el directorio
++    4 | #include "../src/predictive_braking.h"
++      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++compilation terminated.
++*** [.pio/build/native/test/test_predictive_braking.o] Error 1
++================== 1 test cases: 0 succeeded in 00:00:00.866 ==================
++```
++Falla por la razón esperada (header inexistente), no por otra cosa.
++
++**Verde** (`pio test -e native`, con el header ya creado):
++```
++test/test_runner.cpp:62: test_freno_predictivo_operacion_lejos_no_interfiere	[PASSED]
++test/test_runner.cpp:63: test_freno_predictivo_operacion_borde_exacto_margen	[PASSED]
++test/test_runner.cpp:64: test_freno_predictivo_operacion_mitad_margen	[PASSED]
++test/test_runner.cpp:65: test_freno_predictivo_operacion_en_el_limite_corta_a_cero	[PASSED]
++test/test_runner.cpp:66: test_freno_predictivo_operacion_pasado_el_limite_sigue_en_cero	[PASSED]
++test/test_runner.cpp:67: test_freno_predictivo_calibracion_lejos_no_interfiere	[PASSED]
++test/test_runner.cpp:68: test_freno_predictivo_calibracion_mitad_margen	[PASSED]
++test/test_runner.cpp:69: test_freno_predictivo_calibracion_en_el_limite_mantiene_creep	[PASSED]
++test/test_runner.cpp:70: test_freno_predictivo_calibracion_pasado_el_limite_mantiene_creep	[PASSED]
++test/test_runner.cpp:71: test_freno_predictivo_requested_pwm_bajo_el_piso_no_se_toca	[PASSED]
++================= 78 test cases: 78 succeeded in 00:00:00.574 =================
++```
++78 = 68 preexistentes (commit `d445b2d`) + 10 nuevos.
++
++**Build target real** (`pio run -e nanoatmega328`):
++```
++RAM:   [===       ]  30.9% (used 633 bytes from 2048 bytes)
++Flash: [=======   ]  71.9% (used 22078 bytes from 30720 bytes)
++========================= [SUCCESS] Took 0.84 seconds =========================
++```
++Idéntico a antes de esta tarea — esperable: `predictive_braking.h` todavía no
++está incluido/usado desde `main.cpp` (eso es Tarea 2/3), así que no aporta
++código al binario AVR todavía.
++
++### Pendiente (Tareas 2 y 3, no incluidas en este commit)
++Integración en `tickOperation()` y `tickCalibration()` de `src/main.cpp` —
++sección 5 y 6 del plan. No se tocó `src/main.cpp` en esta tanda.
++
++## Tarea 2 y 3: Integración en `main.cpp`
++
++Implementadas directamente por Claude Code (mismo motivo que Tarea 1: el
++usuario pidió avanzar directo por apuro de tiempo — "segui vos con tareas 2
++y 3"). Código transcripto verbatim de las secciones 5 y 6 del plan, sin
++desviaciones de diseño.
++
++- **Tarea 2** (`tickOperation()`): justo antes del `mover(pidOut.vel, ...)`
++  existente, se calcula `calculatePredictiveBraking(rFe, limitPos,
++  direccionHaciaMax, pidOut.vel, isCalibration=false)`. Si da 0 → `detener()`
++  (sin resetear `integralAccumulator`/`errorAnterior`, es clamp de salida, no
++  transición a "límite mecánico" — esa la sigue manejando exclusivamente el
++  bloque `enLimiteMecanico` de más arriba, sin tocar). El corte abrupto duro
++  por posición y la envolvente de corriente por endpoint quedan intactos.
++- **Tarea 3** (`tickCalibration()`, auto-avance de rampa del jog manual): se
++  saca la condición `rampedVel < VEL_TEST` (ya no aplica con `targetVel`
++  variable) y se calcula `targetVel` vía `calculatePredictiveBraking(...,
++  isCalibration=true)` solo si `cfg.cv == MAGIC_NUMBER` (ya hay una
++  calibración previa válida); si no, se mueve a `VEL_TEST` sin clamp, igual
++  que antes. `detectarTopeSinFault()` (auto-stop por sobrecorriente, evaluado
++  antes en el mismo bloque) no se toca.
++
++### Verificación
++
++`pio run -e nanoatmega328`:
++```
++RAM:   [===       ]  30.9% (used 633 bytes from 2048 bytes)
++Flash: [=======   ]  72.6% (used 22318 bytes from 30720 bytes)
++========================= [SUCCESS] Took 0.63 seconds =========================
++```
++Flash +240 B respecto a Tarea 1 (22078→22318), dentro del rango estimado en
++el plan (+150 a +300 B). RAM sin cambios (sin estado estático nuevo).
++
++`pio test -e native`: 78/78 PASS (sin tests nuevos en esta tanda — `main.cpp`
++no es lógica pura, se valida con build+`-Werror` limpio; pendiente de banco
++real, ver sección 9 del plan).
++
++### Pendiente
++- `fw-reviewer` (agy/Gemini) — auditoría línea por línea antes del gate final
++  de Claude, según protocolo normal del pipeline (no se saltea pese al apuro).
++- Validación en banco real: jog manual en REV frena visible antes de
++  `cfg.mMin` sin cruzar el punto muerto del pote; en `OPERATION`, soltar el
++  pedal de golpe no dispara `CRITICAL: PERDIDA DE SEÑAL FEEDBACK`; el ralentí
++  resultante en `cfg.mMin` da 900 RPM (invariante de la sección 2 del plan).
+diff --git a/ai/shared/handoffs/predictive-braking-position-limits.ledger.md b/ai/shared/handoffs/predictive-braking-position-limits.ledger.md
+index 3bba2b3..6c5fe90 100644
+--- a/ai/shared/handoffs/predictive-braking-position-limits.ledger.md
++++ b/ai/shared/handoffs/predictive-braking-position-limits.ledger.md
+@@ -6,10 +6,16 @@ Ruling (fw-planner): Durante el jog manual en calibración (`LIMIT_ACCEL` / `LIM
+ 
+ Ruling (fw-planner): En OPERATION, el freno anticipado escalará el PWM de la salida del PID hasta 0 exactamente en el límite, actuando justo antes del corte abrupto duro ya existente (que no se elimina). — Por qué: es una defensa "soft-landing" para que el corte abrupto reciba el actuador con energía cinética cercana a cero. — Qué cuesta si está mal: si el margen de frenado empieza muy temprano, el PID podría estancarse antes de llegar al setpoint (mitigado porque se mantiene `PWM_MIN_OPERACION` hasta el final del margen, no se reduce antes).
+ 
+ Ruling (fw-planner): El margen de frenado (`PREDICTIVE_BRAKING_MARGIN_ADC`) será de 60 cuentas de ADC. — Por qué: da espacio suficiente para que la inercia caiga al reducir PWM de 180→90 o de 255→0, y es un margen distinto del de `checkSignalLoss()` (50 cuentas, pero del lado de AFUERA del límite, no adentro).
+ 
+ Ruling (Claude, gate de revisión antes de fw-coder): Task 3 del plan impreso por fw-planner no especificaba cómo elegir `limitPos` (`cfg.mMin` vs `cfg.mMax`) ni `movingTowardsMax` a partir de `testMoveAcelera`. Se agrega explícito al plan: `movingTowardsMax = testMoveAcelera` (mismo booleano que ya usa `mover()` para decidir R_PWM vs L_PWM vía `cfg.accelIsFwd` — no hay traducción adicional), `limitPos = testMoveAcelera ? cfg.mMax : cfg.mMin`. — Por qué: sin esto, un implementador podría cablear el límite equivocado (p.ej. siempre `cfg.mMin`), lo que frenaría en la dirección incorrecta o no frenaría en absoluto en REV — exactamente el bug reportado por el usuario. — Qué cuesta si está mal: el frenado no protege el lado que se supone debe proteger; por eso este ruling existe antes de tocar código, no después.
+ 
+ Ruling (usuario, confirmado en sesión): en 0V (extremo bajo del pote de feedback) está el ralentí real del motor, 900 RPM — esa correspondencia se tiene que respetar sin excepción. — Aplicación al diseño: `cfg.mMin` NO cambia de significado ni de mecanismo de fijación por esta feature — lo sigue marcando el operador a mano con `SETMIN` exactamente en el punto que da 900 RPM de ralentí, igual que hoy. El frenado predictivo (Tareas 1-3) no mueve, redefine, ni le agrega un offset a `cfg.mMin`: solo reduce el PWM comandado DURANTE la aproximación para que el actuador se asiente en `cfg.mMin` sin pasarse, nunca antes ni después de ese punto. En `OPERATION`, `calculatePredictiveBraking(..., isCalibration=false)` devuelve 0 exactamente en `dist==0` (`rFe==cfg.mMin`), momento en el que se llama `detener()` — el punto de reposo final coincide con `cfg.mMin`, no con un punto desplazado por margen. Si en banco se observa que el ralentí resultante no da 900 RPM, el problema es de calibración (`SETMIN` mal marcado) o de la reubicación mecánica del pote, no de esta feature — no se debe "compensar" corriendo `cfg.mMin` con un offset para ajustar el RPM, eso rompería la trazabilidad de la calibración.
+ 
+ Ruling (Claude, gate de revisión): La creep-speed (90 PWM, nunca 0) durante calibración más allá del límite viejo (segundo Ruling de fw-planner) queda parcialmente neutralizada por `checkSignalLoss()`, que corre sin condición de modo en cada `loop()` (`main.cpp:loop()`, antes del `switch(sysMode)`) y dispara `safeState()` (fault duro, requiere `RST`) si `rawFeedback` queda a más de `SIGNAL_LOSS_MARGIN_ADC`=50 cuentas más allá de `cfg.mMin`/`cfg.mMax` durante `SIGNAL_LOSS_TIMEOUT_MS`=50ms. Como el margen de frenado (60) es mayor al margen de señal (50), la ventana de creep útil más allá del límite viejo es de solo ~10 cuentas antes de que `checkSignalLoss` corte con fault duro. — Por qué se deja así y no se toca `checkSignalLoss`: es la única defensa contra cable cortado/wiper desconectado (ver `signal_loss.h`), no se debe relajar para favorecer un flujo de calibración; el comportamiento resultante (creep corto, luego fault duro que pide `RST`) es seguro — falla hacia requerir intervención del operador, no hacia movimiento descontrolado. — Qué cuesta si está mal: nada nuevo en términos de seguridad; en el peor caso el operador tiene que mandar `RST` y repetir el jog con incrementos más cortos si necesita mover el límite más de ~10 cuentas más allá del anterior. Documentar esto en `CALIBRACION_GUIA.md` (a cargo de `fw-documenter` al cerrar).
++
++Ruling (Claude, por pedido explícito del usuario): el despacho a `fw-coder` (opencode/DeepSeek) para la Tarea 1 quedó colgado sin producir salida ni archivos (proceso matado tras confirmar 0 bytes de log). El usuario pidió avanzar directo por apuro de tiempo real ("me tengo que ir"). Como el código de la Tarea 1 ya estaba completo, verificado a mano contra su propia aritmética de tests, y sin ninguna decisión de diseño pendiente (ver sección 4 del plan), Claude lo implementó directo en vez de reintentar `fw-coder` — no es una decisión de diseño nueva, es transcripción de algo ya aprobado. — Qué cuesta si está mal: nada distinto de lo que costaría si lo hubiera transcripto `fw-coder`; el código es idéntico al del plan, con ciclo rojo/verde real documentado en `predictive-braking-position-limits.impl.md`. Las Tareas 2 y 3 (que sí integran contra `main.cpp`, con más superficie de riesgo) siguen el flujo normal del pipeline (`fw-reviewer` antes del gate de Claude).
++
++Tarea 1: completa (commits ca65fa3..pendiente, sin review de fw-reviewer todavía — es lógica pura sin efectos secundarios, cubierta 100% por los 10 tests unitarios; fw-reviewer la revisa igual antes del gate final junto con las Tareas 2/3, no se salta el paso, solo se difiere).
++
++Tarea 2 y 3: completas (commit pendiente, sin review de fw-reviewer todavía). Implementadas por Claude directo, mismo motivo que Tarea 1 (pedido explícito del usuario por apuro de tiempo). Build limpio (Flash 72.6%, +240 B vs Tarea 1, dentro de lo estimado), 78/78 tests nativos (sin tests nuevos, main.cpp no es lógica pura). Pendiente: fw-reviewer + validación en banco real antes de dar la feature por cerrada — no se salta ese paso.
+diff --git a/platformio.ini b/platformio.ini
+index dba5c93..12f3cf3 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -28,11 +28,11 @@ build_flags =
+ 
+ [env:native]
+ platform = native
+ build_flags =
+     -std=c++20
+     -Wall
+     -Wextra
+     -Werror
+     -Wno-unknown-pragmas
+     -I test
+-build_src_filter = +<test/test_runner.cpp> +<test/test_pid.cpp> +<test/test_overcurrent.cpp> +<test/test_endpoint_limits.cpp> +<test/test_main.cpp> +<test/mock_arduino.cpp>
+\ No newline at end of file
++build_src_filter = +<test/test_runner.cpp> +<test/test_pid.cpp> +<test/test_overcurrent.cpp> +<test/test_endpoint_limits.cpp> +<test/test_main.cpp> +<test/test_predictive_braking.cpp> +<test/mock_arduino.cpp>
+\ No newline at end of file
+diff --git a/src/main.cpp b/src/main.cpp
+index 9866230..6613d81 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,20 +1,21 @@
+ #include <Arduino.h>
+ #include <avr/wdt.h>
+ #include <stdint.h>
+ #include <string.h>
+ 
+ #include "pid_controller.h"
+ #include <EEPROM.h>
+ #include "overcurrent.h"
+ #include "signal_loss.h"
+ #include "endpoint_current.h"
++#include "predictive_braking.h"
+ 
+ template<typename T>
+ bool eepromPutSafe(int addr, const T& value) {
+     if (addr < 0 || addr + sizeof(T) > EEPROM.length()) return false;
+     EEPROM.put(addr, value);
+     return true;
+ }
+ 
+ template<typename T>
+ bool eepromGetSafe(int addr, T& value) {
+@@ -697,23 +698,37 @@ static void tickCalibration() {
+             imprimirTelemetriaCorriente();
+             if (calState == CalState::LIMIT_ACCEL) {
+                 Serial.println(F("Si es el tope de ACELERACION, envie SETMAX."));
+             } else if (calState == CalState::LIMIT_DECEL) {
+                 Serial.println(F("Si es el tope de DESACELERACION, envie SETMIN."));
+             }
+             return;
+         }
+ 
+         uint32_t nowTest = millis();
+-        if (rampedVel < VEL_TEST && (nowTest - lastTestRampMs) >= TEST_RAMP_STEP_INTERVAL_MS) {
++        if ((nowTest - lastTestRampMs) >= TEST_RAMP_STEP_INTERVAL_MS) {
+             lastTestRampMs = nowTest;
+-            mover(VEL_TEST, testMoveAcelera);
++            // Frenado anticipado (creep, nunca a 0) si ya hay una calibracion
++            // previa valida: evita que el jog manual cruce cfg.mMin/mMax por
++            // inercia antes de que el operador llegue a mandar SETMIN/SETMAX.
++            // Sin calibracion previa (primera vez), se mueve a VEL_TEST sin
++            // clamp, igual que antes. targetVel puede subir o bajar de un
++            // intervalo a otro; aplicarRampa() (dentro de mover()) ya maneja
++            // ambos casos: sube de a PWM_RAMP_STEP, baja instantaneo.
++            uint8_t targetVel = VEL_TEST;
++            if (cfg.cv == MAGIC_NUMBER) {
++                int16_t limitPos = testMoveAcelera ? cfg.mMax : cfg.mMin;
++                int16_t posActual = static_cast<int16_t>(filterFeedback.filteredValue);
++                targetVel = calculatePredictiveBraking(posActual, limitPos, testMoveAcelera,
++                                                         VEL_TEST, /*isCalibration=*/true);
++            }
++            mover(targetVel, testMoveAcelera);
+         }
+         if ((nowTest - lastTestTelemetryMs) >= TEST_TELEMETRY_INTERVAL_MS) {
+             lastTestTelemetryMs = nowTest;
+             Serial.print(F("[TEST]"));
+             imprimirTelemetriaCorriente();
+         }
+     }
+ 
+     switch (calState) {
+         case CalState::IDLE:
+@@ -1327,21 +1342,34 @@ static void tickOperation() {
+ 
+             PidOutput pidOut;
+             pidCompute(pidIn, pidOut);
+ 
+             integralAccumulator = pidOut.integralAccumulator;
+             errorAnterior = pidOut.errorAnterior;
+ 
+             if (pidOut.deberiaDetener) {
+                 detener();
+             } else {
+-                mover(pidOut.vel, direccionHaciaMax);
++                // Frenado anticipado: reduce el PWM del PID a medida que rFe se
++                // acerca a cfg.mMax/cfg.mMin, para que el actuador se asiente en
++                // el limite sin cruzarlo por inercia (no hay finales de carrera
++                // fisicos, ver signal_loss.h). El corte abrupto duro de mas arriba
++                // (rFe >= cfg.mMax / rFe <= cfg.mMin) queda intacto como respaldo;
++                // esto es una capa adicional que actua antes de que haga falta.
++                int16_t limitPos = direccionHaciaMax ? cfg.mMax : cfg.mMin;
++                uint8_t vFrenado = calculatePredictiveBraking(rFe, limitPos, direccionHaciaMax,
++                                                                pidOut.vel, /*isCalibration=*/false);
++                if (vFrenado == 0) {
++                    detener();
++                } else {
++                    mover(vFrenado, direccionHaciaMax);
++                }
+             }
+         }
+     }
+ 
+     static uint32_t reportTimer = 0;
+     if (nowMs - reportTimer > 250) {
+         Serial.print(F("SetP:")); Serial.print(setpoint);
+         Serial.print(F(" Act:")); Serial.print(posicion);
+         Serial.print(F(" Err:")); Serial.print(error);
+         if (asentado) { Serial.print(F(" [ASENTADO]")); }
+diff --git a/src/predictive_braking.h b/src/predictive_braking.h
+new file mode 100644
+index 0000000..79234dd
+--- /dev/null
++++ b/src/predictive_braking.h
+@@ -0,0 +1,58 @@
++/**
++ * @brief Frenado predictivo por distancia a los limites de posicion — algoritmo puro
++ *
++ * El actuador NO tiene finales de carrera fisicos (ver signal_loss.h). Este
++ * modulo escala el PWM comandado hacia abajo a medida que la posicion actual
++ * se acerca a mMin/mMax, para que el actuador se asiente en el limite sin
++ * cruzarlo por inercia — en vez de depender solo del corte abrupto que ya
++ * existe en tickOperation()/tickCalibration().
++ *
++ * Framework-agnostic: no depende de Arduino.h, solo de <stdint.h>.
++ *
++ * MCU target: ATmega328P (Arduino Nano) — unico target
++ */
++#ifndef PREDICTIVE_BRAKING_H
++#define PREDICTIVE_BRAKING_H
++
++#include <stdint.h>
++
++constexpr int16_t PREDICTIVE_BRAKING_MARGIN_ADC = 60;
++constexpr uint8_t PREDICTIVE_BRAKING_MIN_PWM = 90; // == PWM_MIN_OPERACION (pid_controller.h)
++
++/**
++ * @brief Escala el PWM solicitado hacia abajo a medida que currentPos se acerca
++ *        a limitPos, para que el actuador nunca cruce el limite por inercia.
++ * @param currentPos      Posicion actual filtrada (ADC, mismo rango que mMin/mMax)
++ * @param limitPos        Limite hacia el que se esta moviendo (cfg.mMax o cfg.mMin)
++ * @param movingTowardsMax true si el movimiento va hacia limitPos=cfg.mMax
++ * @param requestedPwm    PWM que se iba a aplicar antes de este clamp
++ * @param isCalibration   true = jog manual (piso PREDICTIVE_BRAKING_MIN_PWM, nunca 0);
++ *                        false = OPERATION (piso 0, soft-landing completo)
++ * @return PWM final a aplicar, <= requestedPwm
++ */
++inline uint8_t calculatePredictiveBraking(int16_t currentPos, int16_t limitPos,
++                                           bool movingTowardsMax, uint8_t requestedPwm,
++                                           bool isCalibration) {
++    if (requestedPwm <= PREDICTIVE_BRAKING_MIN_PWM) {
++        return requestedPwm;
++    }
++
++    int16_t dist = movingTowardsMax ? static_cast<int16_t>(limitPos - currentPos)
++                                     : static_cast<int16_t>(currentPos - limitPos);
++
++    if (dist >= PREDICTIVE_BRAKING_MARGIN_ADC) {
++        return requestedPwm;
++    }
++
++    if (dist <= 0) {
++        return isCalibration ? PREDICTIVE_BRAKING_MIN_PWM : 0;
++    }
++
++    uint16_t range  = static_cast<uint16_t>(requestedPwm - PREDICTIVE_BRAKING_MIN_PWM);
++    uint16_t scaled = static_cast<uint16_t>((range * static_cast<uint16_t>(dist))
++                                             / static_cast<uint16_t>(PREDICTIVE_BRAKING_MARGIN_ADC));
++
++    return static_cast<uint8_t>(PREDICTIVE_BRAKING_MIN_PWM + scaled);
++}
++
++#endif /* PREDICTIVE_BRAKING_H */
+diff --git a/test/test_predictive_braking.cpp b/test/test_predictive_braking.cpp
+new file mode 100644
+index 0000000..e287ab9
+--- /dev/null
++++ b/test/test_predictive_braking.cpp
+@@ -0,0 +1,72 @@
++#include <unity.h>
++#include <stdint.h>
++
++#include "../src/predictive_braking.h"
++
++void test_freno_predictivo_operacion_lejos_no_interfiere(void) {
++    int16_t mMax = 800;
++    TEST_ASSERT_EQUAL_UINT8(200, calculatePredictiveBraking(700, mMax, true, 200, false));
++}
++
++void test_freno_predictivo_operacion_borde_exacto_margen(void) {
++    int16_t mMax = 800;
++    // dist == PREDICTIVE_BRAKING_MARGIN_ADC (60): todavia sin frenar (>=)
++    TEST_ASSERT_EQUAL_UINT8(200, calculatePredictiveBraking(740, mMax, true, 200, false));
++}
++
++void test_freno_predictivo_operacion_mitad_margen(void) {
++    int16_t mMax = 800;
++    // dist=30 (mitad de 60). range=200-90=110. scaled=110*30/60=55. total=145.
++    TEST_ASSERT_EQUAL_UINT8(145, calculatePredictiveBraking(770, mMax, true, 200, false));
++}
++
++void test_freno_predictivo_operacion_en_el_limite_corta_a_cero(void) {
++    int16_t mMax = 800;
++    TEST_ASSERT_EQUAL_UINT8(0, calculatePredictiveBraking(800, mMax, true, 200, false));
++}
++
++void test_freno_predictivo_operacion_pasado_el_limite_sigue_en_cero(void) {
++    int16_t mMax = 800;
++    TEST_ASSERT_EQUAL_UINT8(0, calculatePredictiveBraking(810, mMax, true, 200, false));
++}
++
++void test_freno_predictivo_calibracion_lejos_no_interfiere(void) {
++    int16_t mMin = 200; // moviendose hacia mMin (REV / desaceleracion)
++    TEST_ASSERT_EQUAL_UINT8(180, calculatePredictiveBraking(300, mMin, false, 180, true));
++}
++
++void test_freno_predictivo_calibracion_mitad_margen(void) {
++    int16_t mMin = 200;
++    // dist=30 (pos=230). range=180-90=90. scaled=90*30/60=45. total=135.
++    TEST_ASSERT_EQUAL_UINT8(135, calculatePredictiveBraking(230, mMin, false, 180, true));
++}
++
++void test_freno_predictivo_calibracion_en_el_limite_mantiene_creep(void) {
++    int16_t mMin = 200;
++    TEST_ASSERT_EQUAL_UINT8(90, calculatePredictiveBraking(200, mMin, false, 180, true));
++}
++
++void test_freno_predictivo_calibracion_pasado_el_limite_mantiene_creep(void) {
++    int16_t mMin = 200;
++    TEST_ASSERT_EQUAL_UINT8(90, calculatePredictiveBraking(190, mMin, false, 180, true));
++}
++
++void test_freno_predictivo_requested_pwm_bajo_el_piso_no_se_toca(void) {
++    // requestedPwm <= PREDICTIVE_BRAKING_MIN_PWM: sale por el guard temprano,
++    // sin evaluar distancia (cubre el caso rampedVel todavia subiendo desde 0).
++    int16_t mMax = 800;
++    TEST_ASSERT_EQUAL_UINT8(50, calculatePredictiveBraking(799, mMax, true, 50, false));
++}
++
++void run_predictive_braking_tests(void) {
++    RUN_TEST(test_freno_predictivo_operacion_lejos_no_interfiere);
++    RUN_TEST(test_freno_predictivo_operacion_borde_exacto_margen);
++    RUN_TEST(test_freno_predictivo_operacion_mitad_margen);
++    RUN_TEST(test_freno_predictivo_operacion_en_el_limite_corta_a_cero);
++    RUN_TEST(test_freno_predictivo_operacion_pasado_el_limite_sigue_en_cero);
++    RUN_TEST(test_freno_predictivo_calibracion_lejos_no_interfiere);
++    RUN_TEST(test_freno_predictivo_calibracion_mitad_margen);
++    RUN_TEST(test_freno_predictivo_calibracion_en_el_limite_mantiene_creep);
++    RUN_TEST(test_freno_predictivo_calibracion_pasado_el_limite_mantiene_creep);
++    RUN_TEST(test_freno_predictivo_requested_pwm_bajo_el_piso_no_se_toca);
++}
+diff --git a/test/test_runner.cpp b/test/test_runner.cpp
+index c04100a..f07d9c3 100644
+--- a/test/test_runner.cpp
++++ b/test/test_runner.cpp
+@@ -1,17 +1,19 @@
+ #include <unity.h>
+ 
+ extern void run_pid_tests(void);
+ extern void run_overcurrent_tests(void);
+ extern void run_main_tests(void);
+ extern void run_endpoint_limits_tests(void);
++extern void run_predictive_braking_tests(void);
+ 
+ int main(void) {
+     UNITY_BEGIN();
+ 
+     run_pid_tests();
+     run_overcurrent_tests();
+     run_main_tests();
+     run_endpoint_limits_tests();
++    run_predictive_braking_tests();
+ 
+     return UNITY_END();
+ }
+\ No newline at end of file
