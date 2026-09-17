@@ -1,7 +1,64 @@
 # PENDIENTES — ACEL_HYUN_V3
 
-**Última actualización:** 2026-09-16
-**Estado del repo:** rama `chore/multi-tool-agent-pipeline`. Working tree con cambios sin commitear — pendiente de confirmar en banco antes de commitear/pushear.
+**Última actualización:** 2026-09-17
+**Estado del repo:** rama `feat/predictive-braking-position-limits` (sobre `chore/multi-tool-agent-pipeline`). `predictive_braking.h` + integración en `tickOperation()`/`tickCalibration()` + reorden de `CAL` (SETMIN antes que SETMAX) — commiteado, revisado por `fw-reviewer`, gate de Claude OK. **Sin cerrar la validación en banco** — ver sesión de hoy abajo, quedaron cosas sin resolver.
+
+---
+
+## ⏳ EN CURSO 2026-09-17 — sesión de banco real (R250 LC7): recalibración post-reubicación del pote + hallazgo de saturación en `mMax` + `RST` no responde (sin diagnosticar)
+
+**Contexto:** primera puesta en marcha en banco desde el ajuste mecánico del pote de feedback (reubicación del cuerpo, sesión 2026-09-16) y desde subir `predictive_braking.h` + el reorden de `CAL`. Firmware flasheado (`pio run -e nanoatmega328 -t upload --upload-port /dev/ttyUSB0`, 22318 B / 72.6% Flash), verificado limpio antes de subir.
+
+### ✅ Confirmado en banco, funciona como se diseñó
+- **`mMin=0` (ralentí, 900 RPM real) es sólido y repetible** — se capturó dos veces en la sesión (antes y después de un `STALL`/`RST`) y dio exactamente `mMin=0` las dos veces. Coincide con lo que el cliente confirmó de entrada: 0V del pote = 900 RPM real.
+- **El reorden de `CAL` (SETMIN antes que SETMAX) funciona correcto** — pedido explícito del usuario en esta misma sesión. Tras `DIR FWD ACEL` el firmware pide `MOVEREV` para el tope de DESACELERACIÓN (Paso 4/6) antes que ACELERACIÓN, como se pidió.
+- **El frenado predictivo (creep en calibración) no interfirió con el jog manual** — los pulsos cortos de `MOVEFWD`/`MOVEREV` se comportaron con normalidad durante toda la sesión.
+- **`checkSignalLoss()` atajó correctamente** cada vez que la lectura de A1 saltó a un valor implausible (ver hallazgo de saturación abajo) — cortó en <50ms las veces que correspondía. La defensa funciona.
+- **Se descartó la alarma de "el motor queda energizado en ASENTADO"**: `OCR1A`/`OCR1B` quedan con un valor viejo pegado tras `detener()` porque `digitalWrite()` limpia `COM1A1`/`COM1B1` (desconecta el timer del pin) sin resetear el registro de comparación — confirmado con `DBG` (`TCCR1A=0x02`, ambos `COM1x1` en 0; `PINB` con D9/D10 en 0). El registro no refleja si hay PWM real en el pin. **No usar `OCR1A`/`OCR1B` de la telemetría como indicador de "motor energizado"** — es ruido de diagnóstico, no un bug.
+
+### 🔴 Hallazgo nuevo: el potenciómetro de feedback SATURA cerca de su techo eléctrico, bien antes del máximo mecánico real (1800 RPM)
+
+No es el mismo punto muerto de la sesión 2026-09-16 (ese ya se corrigió reubicando el pote). Es un fenómeno distinto, del lado de ACELERACIÓN:
+
+- Jogeando `MOVEFWD` en pulsos cortos desde ralentí, el RPM real subió con normalidad (900→1290→1340→1440→1590), pero **la lectura cruda de A1 se clavó en `1022`/`1023` (el techo del ADC de 10 bits, máximo posible 1023) tanto a 1440 RPM como a 1590 RPM** — el mismo valor de ADC en dos regímenes de motor bien distintos.
+- Esto descarta la hipótesis inicial del cliente ("es un pote de una vuelta y el actuador hace más de una vuelta, la segunda vez da el mismo voltaje") — si fuera una segunda vuelta limpia, se esperarían valores *distintos* progresando de 0 a algún voltaje, no el mismo número fijo. Encaja mejor con un límite **mecánico**: el wiper llegó al final físico de la pista resistiva, o el acople actuador↔pote tiene patinaje/fricción y el pote dejó de girar mientras el actuador seguía.
+- **Se descartó agregar resistencias como solución** (evaluado con el cliente en la sesión): una resistencia en el divisor solo reescala voltaje contra ángulo dentro del arco que el pote YA cubre — no le agrega pista física ni destraba un acople que patina. Si el día de mañana se quiere confirmar mecánico vs. eléctrico: medir **resistencia** (no voltaje) entre el cursor del pote y cada extremo, directo en sus pines, moviendo el actuador a mano más allá del punto de saturación — si la resistencia se queda clavada sin cambiar, es mecánico (no lo arregla ninguna resistencia).
+- **Se calibró `mMax=1022` de todas formas** (a pedido del cliente, con el entendimiento de que el techo real de RPM en operación puede terminar siendo menor a lo esperado porque el corte por posición dispara apenas `A1raw` toca 1022, que puede pasar antes de llegar físicamente a la RPM que se vio en el jog manual).
+
+### 🔴 Consecuencia real: `mMax=1022` (a 1 cuenta del techo absoluto de 1023) causó un `STALL DETECTADO` real en `OPERATION`
+
+Con el pedal sostenido cerca del 100% y la posición pegada en el techo saturado, el sistema entró en `[ASENTADO]` repetidas veces pero terminó dis parando `CRITICAL: STALL DETECTADO. Puente H bloqueado.` — corriente real sostenida, confirmada por la protección de sobrecorriente (no es un falso positivo). Diagnóstico: con `mMax` prácticamente pegado al ruido/saturación del sensor, no queda margen entre "llegué al objetivo" y "el sensor está saturado/con ruido", y el sistema se despierta y reintenta mover repetidamente cerca del techo, acumulando corriente. **La solución es recalibrar `mMax` con margen real por debajo de donde empieza a saturar — no hay fix de código, el código (`detener()`, `asentado`, stall) funciona como corresponde.**
+
+### ⏳ Pedido del cliente sin resolver: mínimo 1400 RPM de techo útil
+
+Se intentó caracterizar el punto exacto de saturación con telemetría de `A1raw` en vivo (`OPERATION` ya la imprime; `tickCalibration()` no — solo corriente). Requiere:
+1. Ensanchar temporalmente la calibración (`mMax` alto) para que `checkSignalLoss` no corte mientras se barre.
+2. Resetear el Arduino para arrancar en `OPERATION` con la calibración ancha — **`screen` reabriendo el puerto no dispara reset de forma confiable** (probado, falló); **pulsar DTR explícito con pyserial sí funciona**:
+   ```python
+   import serial, time
+   s = serial.Serial('/dev/ttyUSB0', 115200, timeout=1)
+   s.setDTR(False); time.sleep(0.2); s.setDTR(True); time.sleep(0.2); s.close()
+   ```
+3. Pedir al operador que mueva el pedal MUY despacio mientras se mira `A1raw` en cada línea de telemetría (250ms), buscando dónde deja de subir monótono.
+
+No se llegó a completar — la sesión se cortó antes (ver abajo). **Mejora de firmware sugerida para la próxima vez**: agregar `A1raw` a `imprimirTelemetriaCorriente()` (la telemetría de `tickCalibration()`/jog manual) para poder hacer esta caracterización sin tener que pasar por `OPERATION` (que arriesga manejar el actuador directo hacia la zona inestable vía PID en vez de jog controlado paso a paso).
+
+### 🔴 SIN DIAGNOSTICAR — pendiente para la próxima sesión: "cuando se dispara el error el RST no hace nada"
+
+Reporte textual del cliente, ya conectado por su cuenta vía su propio monitor serie (no vía la sesión de Claude) — la sesión de banco se cortó en este punto, sin poder pedir el mensaje de error exacto ni confirmar si `RST` imprime "Fallo reseteado. Sistema listo." y vuelve a fallar enseguida, o si no imprime nada en absoluto. **Primer paso de la próxima sesión**: reproducir, capturar el mensaje `CRITICAL` exacto y la respuesta completa a `RST` (con `screen`/logging, no a ojo). `resetFault()` (código) limpia `isFaulted` incondicionalmente y no debería "no hacer nada" — si el fault vuelve a dispararse inmediatamente después, lo más probable es que sea la condición de fondo (probablemente la misma saturación de arriba) re-evaluándose verdadera en el ciclo siguiente, no que `RST` esté roto. Confirmar con evidencia antes de tocar código.
+
+### Estado en que quedó la máquina al cortar la sesión
+
+En `CALIBRACION`, Paso 1/6 confirmado (pedal en mínimo, `OK` enviado), calibración de esta sesión **sin completar/guardar**. La EEPROM todavía tiene la calibración anterior de esta misma sesión (`mMin=0`, `mMax=1022` — la que causó el `STALL`). El cliente tomó el control directo del puerto serie para seguir a su criterio.
+
+### Próximos pasos (en orden)
+
+1. Diagnosticar "RST no hace nada" con evidencia real (mensaje exacto + secuencia).
+2. Confirmar mecánico vs. eléctrico en la saturación de `mMax` (medición de resistencia en los pines del pote, ver arriba).
+3. Si es mecánico y no hay margen para llegar a 1400 RPM de forma estable: decidir con el cliente si se acepta un techo menor, o si hace falta revisar el acople/pote (fuera del alcance de software).
+4. Completar `CAL` hasta `SAVE` con el `mMax` que resulte, confirmando estabilidad (sin `STALL`, sin re-disparo de `checkSignalLoss`) antes de dar la calibración por buena.
+5. Opcional, mejora de diagnóstico: agregar `A1raw` a la telemetría de `tickCalibration()` (ver arriba).
+6. Recién con todo lo anterior cerrado, retomar la validación de banco pendiente de `predictive_braking.h` (sección 9 del plan, `ai/shared/handoffs/predictive-braking-position-limits.plan.md`): confirmar que el frenado anticipado en `OPERATION` frena antes de `mMin`/`mMax` sin overshoot, y que el ralentí resultante sigue dando 900 RPM.
 
 ---
 

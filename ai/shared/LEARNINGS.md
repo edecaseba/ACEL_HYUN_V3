@@ -147,3 +147,23 @@ V→ADC redonda. Ningún firmware puede distinguir con seguridad "cruce del punt
 muerto del pote" de "cable cortado"; no es un caso para aflojar
 `SIGNAL_LOSS_MARGIN_ADC`/`SIGNAL_LOSS_TIMEOUT_MS`.
 **Ver también:** `PENDIENTES.md` (sección "OPERATION no confiable..."), `CHANGELOG.md` v2.0.28.
+
+### 2026-09-17 — saturación del pote de feedback cerca de su techo eléctrico: mismo valor de ADC en RPM distintos, no es "segunda vuelta"
+**Herramienta/modelo:** claude
+**Contexto:** sesión de banco (R250 LC7) recalibrando `mMax` después de reubicar mecánicamente el pote (fix de 2026-09-16). El cliente reportó que a cierto RPM el pote "da la segunda vuelta" y pidió calcular una corrección por software (o agregar resistencias) para eso.
+**Hallazgo:** jogeando `MOVEFWD` en corto desde ralentí, el RPM real subió con normalidad (900→1290→1340→1440→1590) pero la lectura cruda de A1 se clavó en `1022`/`1023` (techo del ADC de 10 bits) tanto a 1440 como a 1590 RPM — el **mismo** valor de ADC en regímenes de motor bien distintos. Eso descarta una "segunda vuelta" limpia del pote (ahí se esperarían valores *distintos* progresando, no un número fijo repetido) y apunta a un límite **mecánico**: el wiper llegó al final físico de la pista resistiva, o el acople actuador↔pote patina/tiene fricción y el pote dejó de girar mientras el actuador seguía. Se evaluó y descartó agregar resistencias al divisor: una resistencia solo reescala voltaje contra ángulo dentro del arco que el pote YA cubre, no le agrega pista física ni destraba un acople que patina — es un problema mecánico, no de escala eléctrica.
+**Cómo aplicarlo:** cuando un sensor potenciométrico da el MISMO valor de ADC en posiciones/RPM real distintos y estables (no un salto errático tipo EMI), sospechar saturación mecánica del wiper (fin de pista o acople patinando) antes que un problema de escala eléctrica — ahí las resistencias no sirven. Para confirmar mecánico vs. eléctrico sin desarmar nada: medir RESISTENCIA (no voltaje) entre el cursor del pote y cada extremo, directo en sus pines, moviendo el actuador a mano más allá del punto de saturación — si la resistencia se queda clavada sin cambiar, es mecánico. Calibrar `mMax`/`mMin` **pegado** a un valor de saturación (ej. `mMax=1022` de 1023 posibles) deja el sistema sin margen entre "llegué al objetivo" y "el sensor está saturado/con ruido" — causó un `STALL DETECTADO` real en banco (oscilación de reactivación cerca del techo, corriente acumulada). Siempre calibrar con margen real por debajo de donde empieza a saturar, no en el borde.
+**Ver también:** `PENDIENTES.md` (sección "sesión de banco real... hallazgo de saturación"), `CHANGELOG.md` v2.0.28 (punto muerto del pote, problema relacionado pero distinto — ese ya se corrigió mecánicamente).
+
+### 2026-09-17 — reabrir un puerto serie con `screen` no siempre resetea el Arduino; pulsar DTR con pyserial sí
+**Herramienta/modelo:** claude
+**Contexto:** sesión de banco por serial (`/dev/ttyUSB0`), necesitaba reiniciar el Arduino para que arranque limpio en `OPERATION` usando la calibración ya guardada en EEPROM, sin pasar por todo el flujo de `CAL` de nuevo.
+**Hallazgo:** cerrar y reabrir una sesión `screen` contra el puerto (`screen -X quit` + `screen -dmS ... /dev/ttyUSB0 115200`) **no dispara el reset por DTR de forma confiable** — el Arduino puede seguir corriendo con el estado de antes, sin imprimir nada nuevo (log vacío). Pulsar el DTR explícitamente con pyserial sí funciona siempre:
+```python
+import serial, time
+s = serial.Serial('/dev/ttyUSB0', 115200, timeout=1)
+s.setDTR(False); time.sleep(0.2); s.setDTR(True); time.sleep(0.2); s.close()
+```
+Hacer esto con el puerto libre (nadie más lo tiene abierto), y recién después abrir la sesión `screen` para capturar el boot.
+**Cómo aplicarlo:** para forzar un reset limpio del Arduino desde un script/agente sin control físico del botón, no confiar en reabrir `screen`/`pio device monitor` — pulsar DTR con pyserial antes de abrir la sesión de captura.
+**Ver también:** `PENDIENTES.md` (sesión 2026-09-17).
