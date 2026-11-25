@@ -1,7 +1,21 @@
 # PENDIENTES — ACEL_HYUN_V3
 
-**Última actualización:** 2026-09-17
+**Última actualización:** 2026-11-25
 **Estado del repo:** rama `feat/predictive-braking-position-limits` (sobre `chore/multi-tool-agent-pipeline`). `predictive_braking.h` + integración en `tickOperation()`/`tickCalibration()` + reorden de `CAL` (SETMIN antes que SETMAX) — commiteado, revisado por `fw-reviewer`, gate de Claude OK. **Sin cerrar la validación en banco** — ver sesión de hoy abajo, quedaron cosas sin resolver.
+
+---
+
+## ⏳ EN CURSO 2026-11-25 — pote invertido (`mMin=1019`/`mMax=329`): actuador no desaceleraba → fix de firmware v2.0.30 + `SETMAXVAL`
+
+- **Síntoma:** calibrado, pedal en mínimo y el actuador no desacelera (`SetP:3 Act:100 Err:-97`, D9=D10=0, sin falla). **Causa raíz:** los cortes de posición de `tickOperation()` asumían `mMin < mMax`; con el pote leyendo invertido (`mMin > mMax`) cortaban el motor en ambos sentidos. Detalle en `CHANGELOG.md` v2.0.30 y `ai/shared/LEARNINGS.md`.
+- **Hecho (en banco, flasheado):** el actuador baja a ralentí y se asienta (`SetP:0 Act:3 [ASENTADO]`, `A1raw≈994`) con la calibración invertida — el fix funciona en el sentido de desaceleración.
+- **`SETMAXVAL 275` aplicado:** `mMax 329 → 275` guardado en EEPROM (`DBG` confirma `mMin=1019 mMax=275`). Estimación: 880 RPM ↔ 1019, 1780 RPM ↔ 329 (≈1,30 RPM/cuenta, el cliente confirmó que es bastante lineal) → 1850 RPM ≈ cuenta 275.
+- **Pendiente de validar en banco (en este orden):**
+  1. Pedal al máximo: ¿el actuador sube y frena cerca de 275 sin pasarse? ¿Medir RPM con tacómetro → 1850? Afinar con `SETMAXVAL <valor>` (máx. 150 cuentas por ajuste, pedal en mínimo, con Enter).
+  2. Si el RPM no sube más allá de cierta cuenta: probable tope mecánico del actuador (no hay finales de carrera; `iLimMax=0` con calibración manual, solo corta la sobrecorriente global).
+  3. Recorrido completo mín→máx→mín sin `CRITICAL`/`STALL`, y que ralentí siga dando ~880-900 RPM.
+- **Problema de hardware aparte (ya conocido, no firmware):** el CH340 se desconecta del USB al arrancar el motor (actuador ~43 A; PSU foldea / retorno por masa). Con el motor desconectado no ocurre. Se arregla con ferrites/condensador en 5 V/masa en estrella/aislación USB.
+- **Pendiente de proceso:** el cambio de v2.0.30 lo revisó Claude directamente (sin pasar por `fw-reviewer`/agy) — conviene una pasada de `fw-reviewer` antes de mergear.
 
 ---
 

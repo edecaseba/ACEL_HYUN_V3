@@ -138,6 +138,7 @@ Comando `ACAL`: calibra el pedal igual que `CAL` pero busca los topes mecánicos
 | `FWD` / `REV` / `STOP` | Probar dirección motor (paso 3/6 de `CAL`) |
 | `DIR FWD ACEL` / `DIR REV ACEL` | Configurar dirección de aceleración |
 | `MOVEFWD` / `MOVEREV` | Mover a tope de aceleración/desaceleración |
+| `SETMAXVAL <adc>` | Ajusta solo `mMax` por valor (ej. `SETMAXVAL 275`) sin recalibrar. Solo en `OPERATION` con el actuador detenido, **requiere Enter**, máx. 150 cuentas por ajuste, no invierte la orientación del pote |
 | `SETMAX` / `SETMIN` | Guardar límite de feedback (`mMax`/`mMin`). No calibra envolvente de corriente — eso solo lo hace `ACAL` |
 | `SAVE` | Guardar calibración en EEPROM |
 | `TUNE` | Auto-tuning PID por relay (Åström-Hägglund) |

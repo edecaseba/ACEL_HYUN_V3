@@ -364,13 +364,14 @@ SetP:45 Act:45 Err:0 [ASENTADO] Kp:27.4 Ki:4.44 Kd:20.00
 | `MOVEFWD` / `MOVEREV` | Mover a tope | Pasos 4, 5 de `CAL` |
 | `SETMIN` | Guardar tope desaceleración | Paso 4 de `CAL` (ahora va primero) |
 | `SETMAX` | Guardar tope aceleración | Paso 5 de `CAL` |
+| `SETMAXVAL <adc>` | Ajustar solo el tope de aceleración (`mMax`) por valor, sin recalibrar | En `OPERATION`, actuador detenido. Ej: `SETMAXVAL 275`. Máx. 150 cuentas por ajuste; **requiere Enter** |
 | `SAVE` | Guardar calibración en EEPROM | Paso 6 de `CAL` (`ACAL` guarda solo al terminar) |
 | `TUNE` | Auto-tuning PID | Opcional (recomendado), después de `CAL` o `ACAL` |
 | `SAVEPID` | Guardar PID sin validar | Si `TUNE` falla validación |
 | `RST` | Reset fault / iniciar operación | Después de calibrar/tunear |
 | `OCAL` | Recalibrar sensor corriente | Si cambia hardware A2, o antes de `ACAL` si hay dudas |
 
-> **Nota:** Los comandos **no requieren Enter** (se procesan tras 5ms de inactividad). Funcionan en mayúsculas/minúsculas.
+> **Nota:** Los comandos **no requieren Enter** (excepto `SETMAXVAL`, que sí lo exige) (se procesan tras 5ms de inactividad). Funcionan en mayúsculas/minúsculas.
 
 ---
 

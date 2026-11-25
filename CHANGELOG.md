@@ -1,4 +1,21 @@
 # CHANGELOG — ACEL_HYUN_V3
+## v2.0.30 — 2026-11-25
+
+### Fix: límites de posición asumían `mMin < mMax` — con el pote de feedback invertido el actuador no desaceleraba (ni aceleraba)
+- 🔴 **Causa raíz (confirmada con `DBG` + telemetría leídos del puerto en banco)**: calibración guardada con `mMin=1019`, `mMax=329` (pote leyendo invertido). En `tickOperation()` el corte duro `!direccionHaciaMax && rFe <= cfg.mMin` daba verdadero con `rFe=330` → `detener()` + `enLimiteMecanico` en cada ciclo, y `direccionHaciaMax && rFe >= cfg.mMax` también casi siempre → motor inmóvil en ambos sentidos con el pedal en mínimo (`SetP:3 Act:100 Err:-97`, D9=D10=0, sin falla ni `[ASENTADO]`). `map()`, `checkSignalLoss()` (`fueraDeRangoPlausible`) y la validación de `SAVE` (`abs()`) ya soportaban la inversión, por eso `SAVE` aceptó la calibración sin avisar.
+- ✅ **`src/predictive_braking.h`**: nuevas `distanceToLimit()` y `positionLimitReached()` (puras, independientes de la orientación del pote); `calculatePredictiveBraking()` recibe `oppositeLimit` (el otro extremo calibrado) en lugar de `bool movingTowardsMax`.
+- ✅ **`src/main.cpp`**: el corte duro de `tickOperation()` y los dos llamados al frenado (`tickOperation()`, jog de `tickCalibration()`) usan las funciones nuevas. El resto de la lógica no cambia.
+- ✅ **Verificación**: `pio test -e native` 93/93 PASS (13 casos nuevos: pote normal sin regresión + invertido, incluido el caso exacto del banco). Chequeo de mutación: forzar la orientación normal en `distanceToLimit()` hace fallar 9 tests. `pio run -e nanoatmega328` limpio con `-Werror` (RAM 30.9% — 633/2048 B; Flash 72.9% — 22392/30720 B, +74 B).
+- ⏳ **Sin validar en banco todavía**: con la calibración invertida actual, el pedal en mínimo debe llevar el actuador hasta `mMin` y frenar sin pasarse; al subir el pedal debe subir y frenar en `mMax`.
+
+### Feature: `SETMAXVAL <adc>` — ajustar `mMax` por valor sin recalibrar
+- ✅ **Motivación**: el cliente pidió subir el RPM máximo de 1780 a 1850. Con RPM ~lineal al pote (880 RPM ↔ 1019, 1780 RPM ↔ 329, ≈1,30 RPM/cuenta) → `mMax ≈ 275`. Hasta ahora solo se podía cambiar `mMax` recalibrando todo.
+- ✅ **`src/limit_adjust.h` (nuevo, puro)**: `validateMaxAdjust()` rechaza: fuera de 0-1023, recorrido contra `mMin` < 50, inversión de la orientación del pote, cambio > 150 cuentas por ajuste (frena typos tipo 27 vs 275) y actuador ya en/más allá del nuevo `mMax` (dispararía `checkSignalLoss()`).
+- ✅ **`main.cpp` (`comandoSETMAXVAL`)**: solo en `OPERATION` con calibración guardada, sin falla y con el actuador detenido; **exige Enter** (el timeout de 5 ms de `procesarSerial()` no lo ejecuta); si falla la EEPROM revierte `cfg.mMax`; al aplicar limpia integral/derivada/`asentado`.
+- ✅ **Verificación**: `pio test -e native` 102/102 PASS (9 casos nuevos en `test/test_limit_adjust.cpp`); `pio run -e nanoatmega328` limpio con `-Werror` (RAM 31.5% — 646/2048 B; Flash 78.8% — 24204/30720 B, +1812 B, principalmente `strtol`).
+- ✅ **Banco (2026-11-25)**: flasheado; pedal en mínimo el actuador se asienta en ralentí (`SetP:0 Act:3 [ASENTADO]`, `A1raw≈994`) con la calibración invertida; `SETMAXVAL 275` aplicado (`mMax 329→275`, `DBG` confirma `mMin=1019 mMax=275`).
+- ⏳ **Pendiente de validar en banco**: subir el pedal al máximo y medir RPM con tacómetro; corregir con pasos chicos hasta 1850. Confirmar que el actuador llega físicamente (si choca el tope mecánico, sobrecorriente global lo corta).
+
 ## v2.0.29 — 2026-09-17
 
 ### Feature de seguridad: frenado anticipado antes de mMin/mMax (predictive braking)

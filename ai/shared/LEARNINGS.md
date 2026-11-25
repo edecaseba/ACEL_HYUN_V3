@@ -167,3 +167,17 @@ s.setDTR(False); time.sleep(0.2); s.setDTR(True); time.sleep(0.2); s.close()
 Hacer esto con el puerto libre (nadie más lo tiene abierto), y recién después abrir la sesión `screen` para capturar el boot.
 **Cómo aplicarlo:** para forzar un reset limpio del Arduino desde un script/agente sin control físico del botón, no confiar en reabrir `screen`/`pio device monitor` — pulsar DTR con pyserial antes de abrir la sesión de captura.
 **Ver también:** `PENDIENTES.md` (sesión 2026-09-17).
+
+### 2026-11-25 — nunca asumir `mMin < mMax`: el pote de feedback puede quedar invertido y los cortes crudos matan el motor en ambos sentidos
+**Herramienta/modelo:** claude
+**Contexto:** banco real, calibración guardada `mMin=1019`, `mMax=329` (pote leyendo invertido tras reubicarlo/recablearlo). Con el pedal en mínimo el actuador no desaceleraba.
+**Hallazgo:** `map()`, `checkSignalLoss()` (`fueraDeRangoPlausible` usa min/max) y la validación de `SAVE` (`abs()`) ya toleraban la inversión, pero `tickOperation()` comparaba crudo (`rFe >= cfg.mMax` / `rFe <= cfg.mMin`) y `calculatePredictiveBraking()` restaba asumiendo el orden. Con `rFe=330`: `rFe <= mMin(1019)` verdadero → `detener()` + `enLimiteMecanico` en cada ciclo, y `rFe >= mMax(329)` también casi siempre → motor inmóvil en ambos sentidos, sin falla ni `[ASENTADO]`. Diagnosticado leyendo `DBG` + telemetría reales del puerto, no por inspección.
+**Cómo aplicarlo:** en cualquier comparación contra `mMin`/`mMax` usar `positionLimitReached()` / `distanceToLimit()` (`src/predictive_braking.h`), que reciben el extremo opuesto y funcionan con ambas orientaciones. Si se agrega código nuevo que toque límites de posición, agregar un test con pote invertido. Sospechar de este patrón cuando "el motor no se mueve, sin falla, `Err` grande y `OCR`/D9/D10 en 0".
+**Ver también:** `CHANGELOG.md` v2.0.30, `PENDIENTES.md` (sesión 2026-11-25).
+
+### 2026-11-25 — abrir `/dev/ttyUSB0` resetea el Arduino salvo que otro proceso ya lo tenga abierto; cuidado con `cat`/`stty` sueltos
+**Herramienta/modelo:** claude
+**Contexto:** leer telemetría/`DBG` en banco mientras el cliente tenía el monitor de VS Code cerrado.
+**Hallazgo:** cada apertura/cierre de un puerto libre pulsa DTR y resetea el Nano (aparece `Sistema listo`/`Reset cause`); un comando mandado durante ese arranque (~1-3 s del bootloader) se pierde. Con VS Code ya conectado, una segunda apertura no resetea. Un `exec 3<>/dev/ttyUSB0` tras `stty ... -hupcl` dio `Input/output error`. Lo que funcionó: una sola sesión de pyserial (`python3 -I`), esperar ~4,5 s tras abrir, vaciar el buffer de entrada y recién entonces enviar.
+**Cómo aplicarlo:** con la máquina energizada, avisar antes de abrir el puerto si no hay otro proceso conectado; usar una sola apertura con espera de arranque. Ver también la entrada del 2026-09-17 sobre DTR.
+**Ver también:** `PENDIENTES.md` (sesión 2026-11-25).

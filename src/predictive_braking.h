@@ -20,25 +20,50 @@ constexpr int16_t PREDICTIVE_BRAKING_MARGIN_ADC = 60;
 constexpr uint8_t PREDICTIVE_BRAKING_MIN_PWM = 90; // == PWM_MIN_OPERACION (pid_controller.h)
 
 /**
+ * @brief Distancia (en cuentas ADC) que falta para llegar a limitPos, en el
+ *        sentido de marcha hacia ese limite. Independiente de la orientacion
+ *        del potenciometro de feedback: funciona con mMin < mMax (normal) y con
+ *        mMin > mMax (pote cableado/montado al reves; el resto del firmware —
+ *        map(), checkSignalLoss(), validacion de SAVE— ya lo soporta).
+ * @param currentPos    Posicion actual filtrada (ADC)
+ * @param limitPos      Limite hacia el que se mueve (cfg.mMax o cfg.mMin)
+ * @param oppositeLimit El OTRO extremo calibrado (define el sentido del pote)
+ * @return distancia con signo: > 0 falta recorrer, <= 0 ya llego o se paso
+ */
+inline int16_t distanceToLimit(int16_t currentPos, int16_t limitPos, int16_t oppositeLimit) {
+    return (limitPos >= oppositeLimit) ? static_cast<int16_t>(limitPos - currentPos)
+                                       : static_cast<int16_t>(currentPos - limitPos);
+}
+
+/**
+ * @brief true si currentPos ya alcanzo o paso limitPos (corte duro por software).
+ *        Reemplaza a las comparaciones crudas `rFe >= mMax` / `rFe <= mMin`, que
+ *        solo eran validas con mMin < mMax: con el pote invertido cortaban el
+ *        motor en ambos sentidos y el actuador no desaceleraba nunca.
+ */
+inline bool positionLimitReached(int16_t currentPos, int16_t limitPos, int16_t oppositeLimit) {
+    return distanceToLimit(currentPos, limitPos, oppositeLimit) <= 0;
+}
+
+/**
  * @brief Escala el PWM solicitado hacia abajo a medida que currentPos se acerca
  *        a limitPos, para que el actuador nunca cruce el limite por inercia.
  * @param currentPos      Posicion actual filtrada (ADC, mismo rango que mMin/mMax)
  * @param limitPos        Limite hacia el que se esta moviendo (cfg.mMax o cfg.mMin)
- * @param movingTowardsMax true si el movimiento va hacia limitPos=cfg.mMax
+ * @param oppositeLimit   El otro extremo calibrado (define la orientacion del pote)
  * @param requestedPwm    PWM que se iba a aplicar antes de este clamp
  * @param isCalibration   true = jog manual (piso PREDICTIVE_BRAKING_MIN_PWM, nunca 0);
  *                        false = OPERATION (piso 0, soft-landing completo)
  * @return PWM final a aplicar, <= requestedPwm
  */
 inline uint8_t calculatePredictiveBraking(int16_t currentPos, int16_t limitPos,
-                                           bool movingTowardsMax, uint8_t requestedPwm,
+                                           int16_t oppositeLimit, uint8_t requestedPwm,
                                            bool isCalibration) {
     if (requestedPwm <= PREDICTIVE_BRAKING_MIN_PWM) {
         return requestedPwm;
     }
 
-    int16_t dist = movingTowardsMax ? static_cast<int16_t>(limitPos - currentPos)
-                                     : static_cast<int16_t>(currentPos - limitPos);
+    int16_t dist = distanceToLimit(currentPos, limitPos, oppositeLimit);
 
     if (dist >= PREDICTIVE_BRAKING_MARGIN_ADC) {
         return requestedPwm;

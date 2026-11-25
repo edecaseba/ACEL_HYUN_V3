@@ -9,6 +9,7 @@
 #include "signal_loss.h"
 #include "endpoint_current.h"
 #include "predictive_braking.h"
+#include "limit_adjust.h"
 
 template<typename T>
 bool eepromPutSafe(int addr, const T& value) {
@@ -243,6 +244,10 @@ static_assert(TEST_STALL_PERSIST_MS < OC_TRIP_PERSIST_MS,
     "si no, requeriria RST igual y no cumple su proposito.");
 
 static char cmdBuffer[24];
+// true solo si el comando actual llego terminado con Enter (no por el timeout de
+// 5ms de procesarSerial). Comandos con argumento numerico que escriben EEPROM
+// (SETMAXVAL) lo exigen: un valor tipeado a medias no debe ejecutarse.
+static bool cmdHasEnter = false;
 static uint8_t cmdIndex = 0;
 
 static void detener();
@@ -253,6 +258,7 @@ static void iniciarTuning();
 static void tickTuning();
 static void tickOperation();
 static void procesarComando();
+static void comandoSETMAXVAL(const char* arg);
 static void procesarComandoCal();
 static void comandoOK();
 static void comandoSAVE();
@@ -717,8 +723,9 @@ static void tickCalibration() {
             uint8_t targetVel = VEL_TEST;
             if (cfg.cv == MAGIC_NUMBER) {
                 int16_t limitPos = testMoveAcelera ? cfg.mMax : cfg.mMin;
+                int16_t oppositePos = testMoveAcelera ? cfg.mMin : cfg.mMax;
                 int16_t posActual = static_cast<int16_t>(filterFeedback.filteredValue);
-                targetVel = calculatePredictiveBraking(posActual, limitPos, testMoveAcelera,
+                targetVel = calculatePredictiveBraking(posActual, limitPos, oppositePos,
                                                          VEL_TEST, /*isCalibration=*/true);
             }
             mover(targetVel, testMoveAcelera);
@@ -1309,12 +1316,12 @@ static void tickOperation() {
 
             // Evaluacion de limites de posicion por software (Prioridad 2)
             if (!bloqueadoPorCorriente) {
-                if (direccionHaciaMax && (rFe >= cfg.mMax)) {
+                if (direccionHaciaMax && positionLimitReached(rFe, cfg.mMax, cfg.mMin)) {
                     detener();
                     integralAccumulator = 0.0f;
                     errorAnterior = 0;
                     enLimiteMecanico = true;
-                } else if (!direccionHaciaMax && (rFe <= cfg.mMin)) {
+                } else if (!direccionHaciaMax && positionLimitReached(rFe, cfg.mMin, cfg.mMax)) {
                     detener();
                     integralAccumulator = 0.0f;
                     errorAnterior = 0;
@@ -1356,7 +1363,8 @@ static void tickOperation() {
                 // (rFe >= cfg.mMax / rFe <= cfg.mMin) queda intacto como respaldo;
                 // esto es una capa adicional que actua antes de que haga falta.
                 int16_t limitPos = direccionHaciaMax ? cfg.mMax : cfg.mMin;
-                uint8_t vFrenado = calculatePredictiveBraking(rFe, limitPos, direccionHaciaMax,
+                int16_t oppositePos = direccionHaciaMax ? cfg.mMin : cfg.mMax;
+                uint8_t vFrenado = calculatePredictiveBraking(rFe, limitPos, oppositePos,
                                                                 pidOut.vel, /*isCalibration=*/false);
                 if (vFrenado == 0) {
                     detener();
@@ -1398,7 +1406,67 @@ static void resetFault() {
     Serial.println(F("Fallo reseteado. Sistema listo."));
 }
 
+static void comandoSETMAXVAL(const char* arg) {
+    if (!cmdHasEnter) {
+        Serial.println(F("SETMAXVAL requiere Enter al final. No ejecutado."));
+        return;
+    }
+    if (sysMode != SystemMode::OPERATION || cfg.cv != MAGIC_NUMBER) {
+        Serial.println(F("SETMAXVAL solo en OPERATION con calibracion guardada."));
+        return;
+    }
+    if (sysState.isFaulted) {
+        Serial.println(F("SETMAXVAL rechazado: sistema en falla. Envie RST primero."));
+        return;
+    }
+    if (sysState.currentDirection != ActuatorDirection::STOP) {
+        Serial.println(F("SETMAXVAL rechazado: actuador en movimiento. Espere a que se detenga."));
+        return;
+    }
+
+    char* endPtr = nullptr;
+    long parsed = strtol(arg, &endPtr, 10);
+    if ((endPtr == arg) || (*endPtr != '\0') || (parsed < -32768L) || (parsed > 32767L)) {
+        Serial.println(F("Uso: SETMAXVAL <valor ADC 0-1023>  (ej. SETMAXVAL 275)"));
+        return;
+    }
+
+    int16_t newMax = static_cast<int16_t>(parsed);
+    int16_t curPos = static_cast<int16_t>(filterFeedback.filteredValue);
+    uint8_t res = validateMaxAdjust(newMax, cfg.mMin, cfg.mMax, curPos);
+    if (res != MAX_ADJUST_OK) {
+        Serial.print(F("SETMAXVAL RECHAZADO: "));
+        switch (res) {
+            case MAX_ADJUST_ERR_RANGE:  Serial.println(F("fuera de 0-1023.")); break;
+            case MAX_ADJUST_ERR_SPAN:   Serial.println(F("recorrido contra mMin < 50 cuentas.")); break;
+            case MAX_ADJUST_ERR_FLIP:   Serial.println(F("invertiria la orientacion del pote.")); break;
+            case MAX_ADJUST_ERR_DELTA:  Serial.println(F("cambio > 150 cuentas por ajuste (¿typo?). Ajuste en pasos.")); break;
+            default:                    Serial.println(F("el actuador esta en/mas alla del nuevo mMax. Muevalo antes con el pedal.")); break;
+        }
+        return;
+    }
+
+    int16_t oldMax = cfg.mMax;
+    cfg.mMax = newMax;
+    if (!eepromPutSafe(0, cfg)) {
+        cfg.mMax = oldMax;
+        Serial.println(F("EEPROM write failed! mMax NO modificado."));
+        return;
+    }
+    // La posicion en % cambia con el nuevo rango: arrancar el PID limpio.
+    integralAccumulator = 0.0f;
+    errorAnterior = 0;
+    asentado = false;
+    Serial.print(F("mMax ")); Serial.print(oldMax);
+    Serial.print(F(" -> ")); Serial.print(cfg.mMax);
+    Serial.println(F(" guardado en EEPROM."));
+}
+
 static void procesarComando() {
+    if (strncmp(cmdBuffer, "SETMAXVAL ", 10) == 0) {
+        comandoSETMAXVAL(cmdBuffer + 10);
+        return;
+    }
     if (strcmp(cmdBuffer, "CAL") == 0) {
         iniciarCalibracion();
         return;
@@ -1529,7 +1597,9 @@ void procesarSerial() {
                 cmdBuffer[cmdIndex] = '\0';
                 ucase(cmdBuffer);
                 trimWhitespace(cmdBuffer);
+                cmdHasEnter = true;
                 procesarComando();
+                cmdHasEnter = false;
                 cmdIndex = 0;
             }
         } else if (cmdIndex < (sizeof(cmdBuffer) - 1u)) {
