@@ -9,6 +9,7 @@
 
 - **Síntoma:** calibrado, pedal en mínimo y el actuador no desacelera (`SetP:3 Act:100 Err:-97`, D9=D10=0, sin falla). **Causa raíz:** los cortes de posición de `tickOperation()` asumían `mMin < mMax`; con el pote leyendo invertido (`mMin > mMax`) cortaban el motor en ambos sentidos. Detalle en `CHANGELOG.md` v2.0.30 y `ai/shared/LEARNINGS.md`.
 - **Hecho (en banco, flasheado):** el actuador baja a ralentí y se asienta (`SetP:0 Act:3 [ASENTADO]`, `A1raw≈994`) con la calibración invertida — el fix funciona en el sentido de desaceleración.
+- **Resultado de banco:** con `mMax=275` el RPM máximo dio **~1900** (cliente quería 1850). Pendiente de decisión del cliente: se dejó así por indicación del usuario; si hace falta bajarlo, `SETMAXVAL 297` (≈1851 por interpolación 329→1780 / 275→1900, ≈2,2 RPM/cuenta en este tramo — más empinado que el 1,3 estimado).
 - **`SETMAXVAL 275` aplicado:** `mMax 329 → 275` guardado en EEPROM (`DBG` confirma `mMin=1019 mMax=275`). Estimación: 880 RPM ↔ 1019, 1780 RPM ↔ 329 (≈1,30 RPM/cuenta, el cliente confirmó que es bastante lineal) → 1850 RPM ≈ cuenta 275.
 - **Pendiente de validar en banco (en este orden):**
   1. Pedal al máximo: ¿el actuador sube y frena cerca de 275 sin pasarse? ¿Medir RPM con tacómetro → 1850? Afinar con `SETMAXVAL <valor>` (máx. 150 cuentas por ajuste, pedal en mínimo, con Enter).
